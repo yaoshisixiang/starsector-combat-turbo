@@ -1,0 +1,114 @@
+HISTORICAL TASK 16A RECORD ONLY. Inputs and class sizes below are from the earlier isolated copy, not current release evidence.
+Consult the current Wave5RenderTests run for the real RC8/RC10 release matrix.
+
+Task 16A / dedicated render path offline verification
+No Starsector process or native display. Real unmodified RC8 class bytes from F-drive isolated copy; tiny in-memory carrier fixtures and GL recorder where stated.
+Full integration is run separately.
+Version
+openjdk version "21.0.13" 2026-10-20 LTS
+OpenJDK Runtime Environment Corretto-21.0.13.0.10 (build 21.0.13+10-LTS)
+OpenJDK 64-Bit Server VM Corretto-21.0.13.0.10 (build 21.0.13+10-LTS, mixed mode, sharing)
+Wave5RenderTests
+PASS render-sprite-batch com/fs/graphics/Sprite 8139 -> 8638 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/graphics/particle/DynamicParticleGroup 1919 -> 2403 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/graphics/particle/GenericTextureParticle 3365 -> 3761 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/combat/CombatEngine 86465 -> 84801 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/combat/entities/CustomCombatEntity 2039 -> 2255 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/combat/entities/G 16480 -> 16643 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/JitterRenderer 2530 -> 2857 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/O 8672 -> 8724 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/damage/DebrisParticleSystem 4480 -> 4783 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/damage/ExplosionParticleSystem 8043 -> 8232 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/damage/I 2839 -> 3286 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/fx/DetailedSmokeParticle 2069 -> 2470 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/if 1095 -> 1598 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/title/Object/L$Oo 1680 -> 1931 B [three verifiers; ownership retransform]
+PASS render-engine-flame-batch com/fs/starfarer/combat/CombatEngine 86465 -> 84807 B [three verifiers; ownership retransform]
+PASS render-engine-flame-batch com/fs/starfarer/combat/entities/CustomCombatEntity 2039 -> 2261 B [three verifiers; ownership retransform]
+PASS render-engine-flame-batch com/fs/starfarer/combat/entities/G 16480 -> 20570 B [three verifiers; ownership retransform]
+PASS render-engine-flame-batch com/fs/starfarer/title/Object/L$Oo 1680 -> 1937 B [three verifiers; ownership retransform]
+PASS stacked render carriers=14 (shared callback adapters single-wrapped)
+Sprite ASM verified: com/fs/graphics/Sprite 8139 -> 8638; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/damage/I 2839 -> 3286; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/if 1095 -> 1598; retransform no-op
+Sprite ASM verified: com/fs/starfarer/combat/entities/G 16480 -> 16643; retransform no-op
+Sprite ASM verified: com/fs/graphics/particle/DynamicParticleGroup 1919 -> 2403; retransform no-op
+Sprite ASM verified: com/fs/graphics/particle/GenericTextureParticle 3365 -> 3761; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/fx/DetailedSmokeParticle 2069 -> 2470; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/damage/ExplosionParticleSystem 8043 -> 8232; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/damage/DebrisParticleSystem 4480 -> 4783; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/JitterRenderer 2530 -> 2857; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/O 8672 -> 8724; retransform no-op
+Real RC8 Sprite world loops: 50 jitter draws -> 1, 8 offset draws -> 1; direct render(FF) exact corner
+Real hit-glow carrier: 2+2 -> 1+1 draw; texture, clamp, UV and alpha match; opaque subclass exception preserves cleanup
+Real RC8 particle carriers: 64 Generic x2 + 64 smoke -> 2 draws; 1 admit; 768 vertices within 0.00002 world units, UV/RGBA exact; mixed class vanilla fallback and opaque exception flush & cleanup passed
+Combined production-order Sprite -> Flame G patch verified: 16480 -> 21249
+Sprite quad oracle PASS: 1300 randomized quads, 50 adjacent -> 1 draw
+FlamePatchTest: RC8 G 16480 -> 20570 APPLIED; 3-level ASM, idempotency, drift guard
+PASS exact CombatEngine.render SHA/drift rejection: 13 direct groups, 2 fixed group systems, all 4 layer dispatches fenced, 9 other opaque calls fenced
+12月 18, 2026 9:06:45 下午 io.combatturbo.agent.render.RenderBatch reason
+信息: Render batch vanilla fallback: foreign program
+PASS 100 sibling scopes: 100 nonempty draws, 1 admission, 1 world check; opaque flush+post-state, nested exceptional exit, foreign shader rejection, lazy re-admit, uncertified receiver and untrusted pass denied
+FlameMathTest: 4000 RC8 affine/UV/color strip cases passed
+FlameMockTest: 50 strips / 100 quads / 400 vertices → one ordered draw, final UV/color and opaque barriers preserved; paired native bind/matrix segments: one admission, two draws; ten slots: one stack check + ten fresh admissions
+PASS real lwjgl.jar binding descriptors; production bridge + mock native state: GL30/ARB/legacy ring wrap, one-time VAO arrays, 50 sprites -> 1 GL_QUADS/4000B, 4096+4 capacity, texture/blend/clamp ordering, VAO/client-stack restoration, opaque/failure/context loss
+PASS Wave 5 render offline suite
+PassTelemetryTest
+PASS production telemetry: 65,536 quads, 16 flushes, 5,242,880 uploaded bytes, 1 admission, 1 ring orphan (initial allocation excluded)
+[CombatTurbo/render] spritesBatched=65536 flamesBatched=0 flushes=16 vboBytesUploaded=5242880 bypassedOpaque=0 bypassedMismatch=0 avgBatchLen=4096.00 fallbackReason=none admitCalls=1 vboOrphans=1 particlesBatched=0 passWorldChecks=1 legacyWorldChecks=0 legacyAdmitCalls=0
+FlameDisabled
+FlameMockTest: explicit disable produced zero captured strips, GL admits, walks, or draws
+Version
+openjdk version "17.0.10" 2024-01-16 LTS
+OpenJDK Runtime Environment Zulu17.48+15-CA (build 17.0.10+7-LTS)
+OpenJDK 64-Bit Server VM Zulu17.48+15-CA (build 17.0.10+7-LTS, mixed mode, sharing)
+Wave5RenderTests
+PASS render-sprite-batch com/fs/graphics/Sprite 8139 -> 8638 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/graphics/particle/DynamicParticleGroup 1919 -> 2403 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/graphics/particle/GenericTextureParticle 3365 -> 3761 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/combat/CombatEngine 86465 -> 84801 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/combat/entities/CustomCombatEntity 2039 -> 2255 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/combat/entities/G 16480 -> 16643 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/JitterRenderer 2530 -> 2857 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/O 8672 -> 8724 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/damage/DebrisParticleSystem 4480 -> 4783 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/damage/ExplosionParticleSystem 8043 -> 8232 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/damage/I 2839 -> 3286 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/fx/DetailedSmokeParticle 2069 -> 2470 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/renderers/if 1095 -> 1598 B [three verifiers; ownership retransform]
+PASS render-sprite-batch com/fs/starfarer/title/Object/L$Oo 1680 -> 1931 B [three verifiers; ownership retransform]
+PASS render-engine-flame-batch com/fs/starfarer/combat/CombatEngine 86465 -> 84807 B [three verifiers; ownership retransform]
+PASS render-engine-flame-batch com/fs/starfarer/combat/entities/CustomCombatEntity 2039 -> 2261 B [three verifiers; ownership retransform]
+PASS render-engine-flame-batch com/fs/starfarer/combat/entities/G 16480 -> 20570 B [three verifiers; ownership retransform]
+PASS render-engine-flame-batch com/fs/starfarer/title/Object/L$Oo 1680 -> 1937 B [three verifiers; ownership retransform]
+PASS stacked render carriers=14 (shared callback adapters single-wrapped)
+Sprite ASM verified: com/fs/graphics/Sprite 8139 -> 8638; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/damage/I 2839 -> 3286; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/if 1095 -> 1598; retransform no-op
+Sprite ASM verified: com/fs/starfarer/combat/entities/G 16480 -> 16643; retransform no-op
+Sprite ASM verified: com/fs/graphics/particle/DynamicParticleGroup 1919 -> 2403; retransform no-op
+Sprite ASM verified: com/fs/graphics/particle/GenericTextureParticle 3365 -> 3761; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/fx/DetailedSmokeParticle 2069 -> 2470; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/damage/ExplosionParticleSystem 8043 -> 8232; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/damage/DebrisParticleSystem 4480 -> 4783; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/JitterRenderer 2530 -> 2857; retransform no-op
+Sprite ASM verified: com/fs/starfarer/renderers/O 8672 -> 8724; retransform no-op
+Real RC8 Sprite world loops: 50 jitter draws -> 1, 8 offset draws -> 1; direct render(FF) exact corner
+Real hit-glow carrier: 2+2 -> 1+1 draw; texture, clamp, UV and alpha match; opaque subclass exception preserves cleanup
+Real RC8 particle carriers: 64 Generic x2 + 64 smoke -> 2 draws; 1 admit; 768 vertices within 0.00002 world units, UV/RGBA exact; mixed class vanilla fallback and opaque exception flush & cleanup passed
+Combined production-order Sprite -> Flame G patch verified: 16480 -> 21249
+Sprite quad oracle PASS: 1300 randomized quads, 50 adjacent -> 1 draw
+FlamePatchTest: RC8 G 16480 -> 20570 APPLIED; 3-level ASM, idempotency, drift guard
+PASS exact CombatEngine.render SHA/drift rejection: 13 direct groups, 2 fixed group systems, all 4 layer dispatches fenced, 9 other opaque calls fenced
+12月 18, 2026 9:06:46 下午 io.combatturbo.agent.render.RenderBatch reason
+信息: Render batch vanilla fallback: foreign program
+PASS 100 sibling scopes: 100 nonempty draws, 1 admission, 1 world check; opaque flush+post-state, nested exceptional exit, foreign shader rejection, lazy re-admit, uncertified receiver and untrusted pass denied
+FlameMathTest: 4000 RC8 affine/UV/color strip cases passed
+FlameMockTest: 50 strips / 100 quads / 400 vertices → one ordered draw, final UV/color and opaque barriers preserved; paired native bind/matrix segments: one admission, two draws; ten slots: one stack check + ten fresh admissions
+PASS real lwjgl.jar binding descriptors; production bridge + mock native state: GL30/ARB/legacy ring wrap, one-time VAO arrays, 50 sprites -> 1 GL_QUADS/4000B, 4096+4 capacity, texture/blend/clamp ordering, VAO/client-stack restoration, opaque/failure/context loss
+PASS Wave 5 render offline suite
+PassTelemetryTest
+PASS production telemetry: 65,536 quads, 16 flushes, 5,242,880 uploaded bytes, 1 admission, 1 ring orphan (initial allocation excluded)
+[CombatTurbo/render] spritesBatched=65536 flamesBatched=0 flushes=16 vboBytesUploaded=5242880 bypassedOpaque=0 bypassedMismatch=0 avgBatchLen=4096.00 fallbackReason=none admitCalls=1 vboOrphans=1 particlesBatched=0 passWorldChecks=1 legacyWorldChecks=0 legacyAdmitCalls=0
+FlameDisabled
+FlameMockTest: explicit disable produced zero captured strips, GL admits, walks, or draws

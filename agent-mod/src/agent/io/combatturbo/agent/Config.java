@@ -1,0 +1,141 @@
+package io.combatturbo.agent;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+class Config {
+    // Public configuration IDs (properties: patch.<id>, VM overrides: -Dcombatturbo.patch.<id>).
+    static final String TESSELATOR_BOUNDS="tesselator-bounds-cache", DAMAGE_COLOR="damage-color-cache",
+        ENTITIES_NO_BOXING="entities-a-no-boxing", TASK_READONLY="task-manager-readonly-view";
+    private static final Set<String> CAMPAIGN = Set.of("mod-profiler", "campaign-reach-economy-cache", "campaign-market-fastpath", "campaign-fleet-broadphase");
+    static final Set<String> WAVE5_RENDER=Set.of("render-sprite-batch", "render-engine-flame-batch");
+    static final Set<String> WAVE5_CAMPAIGN=Set.of("campaign-entity-scripts-empty-guard", "campaign-pattern-cache", "campaign-memory-empty-guard");
+    private final Properties p;
+    Config(Properties p){this.p=new Properties();this.p.putAll(p);}
+    static void warn(String message){TurboRuntime.log(java.util.logging.Level.WARNING,message);}
+    static Config load(Path f){
+        Properties p=new Properties();
+        readFileInto(p,f,true);
+        return new Config(p);
+    }
+    static Config load(Path baseFile,Path userOverrideFile){
+        Properties p=new Properties();
+        readFileInto(p,baseFile,true);
+        System.clearProperty("io.combatturbo.userConfigLoaded");
+        System.clearProperty("io.combatturbo.userConfigPath");
+        if(userOverrideFile!=null){
+            Path normalized=userOverrideFile.toAbsolutePath().normalize();
+            System.setProperty("io.combatturbo.userConfigPath",normalized.toString());
+            if(Files.isRegularFile(normalized)){
+                boolean ok=readFileInto(p,normalized,false);
+                System.setProperty("io.combatturbo.userConfigLoaded",Boolean.toString(ok));
+            }else{
+                System.setProperty("io.combatturbo.userConfigLoaded","false");
+            }
+        }else{
+            System.setProperty("io.combatturbo.userConfigLoaded","false");
+        }
+        return new Config(p);
+    }
+    static Path resolveUserOverridePath(Path modRoot){
+        if(Boolean.getBoolean("combatturbo.ignoreUserConfig"))return null;
+        String explicit=System.getProperty("combatturbo.userConfig");
+        if(explicit!=null)return explicit.isBlank()?null:Path.of(explicit).toAbsolutePath().normalize();
+        String saves=System.getProperty("com.fs.starfarer.settings.paths.saves");
+        if(saves!=null&&!saves.isBlank()){
+            Path common=Path.of(saves).toAbsolutePath().normalize().resolve("common");
+            Path dataFile=common.resolve("combat_turbo_user.properties.data");
+            Path plainFile=common.resolve("combat_turbo_user.properties");
+            return !Files.isRegularFile(dataFile)&&Files.isRegularFile(plainFile)?plainFile:dataFile;
+        }
+        if(modRoot!=null){
+            Path modsDir=modRoot.getParent();
+            if(modsDir!=null&&modsDir.getFileName()!=null&&"mods".equalsIgnoreCase(modsDir.getFileName().toString())){
+                Path gameRoot=modsDir.getParent();
+                if(gameRoot!=null){
+                    Path common=gameRoot.resolve("saves/common");
+                    Path dataFile=common.resolve("combat_turbo_user.properties.data");
+                    Path plainFile=common.resolve("combat_turbo_user.properties");
+                    if(Files.isRegularFile(dataFile))return dataFile;
+                    if(Files.isRegularFile(plainFile))return plainFile;
+                    if(Files.isDirectory(gameRoot.resolve("saves")))return dataFile;
+                }
+            }
+        }
+        return null;
+    }
+    private static boolean readFileInto(Properties p,Path f,boolean isBase){
+        try(var r=new PushbackReader(Files.newBufferedReader(f),1)){
+            int first=r.read(); if(first!=-1&&first!=0xfeff)r.unread(first);
+            try(var lines=new BufferedReader(r)){
+                String line;StringBuilder logical=new StringBuilder();int number=0;
+                while((line=lines.readLine())!=null){
+                    number++;boolean comment=logical.length()==0&&(line.stripLeading().startsWith("#")||line.stripLeading().startsWith("!"));
+                    logical.append(line).append('\n');
+                    int i=line.length();while(i>0&&line.charAt(i-1)=='\\')i--;
+                    if(!comment&&((line.length()-i)&1)!=0)continue;
+                    loadLine(p,logical,f,number);logical.setLength(0);
+                }
+                if(logical.length()!=0)loadLine(p,logical,f,number);
+            }
+            if(isBase)System.clearProperty("io.combatturbo.configWarning");
+            return true;
+        }catch(IOException|SecurityException e){
+            if(isBase){
+                p.clear();String reason="Cannot read "+f+": "+e+"; using built-in defaults";
+                System.setProperty("io.combatturbo.configWarning",reason);warn(reason);
+            }else{
+                warn("Cannot read user override "+f+": "+e+"; retaining base config");
+            }
+            return false;
+        }
+    }
+    static void loadLine(Properties p,StringBuilder s,Path f,int line)throws IOException{
+        try{p.load(new StringReader(s.toString()));}
+        catch(IllegalArgumentException e){warn(f+":"+line+": skipping malformed property: "+e.getMessage());}
+    }
+    private static Boolean parse(String key,String value){
+        String s=value.trim();
+        if(s.equalsIgnoreCase("true"))return true;
+        if(s.equalsIgnoreCase("false"))return false;
+        warn("Invalid boolean "+key+"="+value+"; using default");return null;
+    }
+    boolean bool(String key,boolean def){
+        String s=p.getProperty(key);if(s==null)return def;
+        Boolean parsed=parse(key,s);return parsed!=null?parsed:def;
+    }
+    String get(String k,String d){return p.getProperty(k,d).trim();}
+    private boolean patchEnabled(CombatPatch patch){
+        return requested(patch.id(),patch.defaultEnabled());
+    }
+    private boolean requested(String id,boolean defaultOn){
+        String k="patch."+id;
+        String sys=System.getProperty("combatturbo."+k);
+        if(sys==null)sys=System.getProperty("combatturbo."+k+".enabled");
+        if(sys!=null){
+            Boolean parsed=parse("combatturbo."+k,sys);if(parsed!=null)return parsed;
+        }
+        boolean guard=id.startsWith("wave4-ai-guard-"), ai=guard||id.equals("wave4-ai-parallel-loop");
+        // A concrete loop switch activates its required hardening under the same
+        // precedence as the loop itself. An explicit VM guard override still wins.
+        if(guard && requested("wave4-ai-parallel-loop",false))return true;
+        String group=ai?"wave4-ai":
+            WAVE5_RENDER.contains(id)?"wave5-render":
+            WAVE5_CAMPAIGN.contains(id)?"wave5-campaign":
+            CAMPAIGN.contains(id)?"wave4-campaign":null;
+        if(group!=null){
+            Boolean grouped=groupOverride(group);
+            if(grouped!=null)return grouped;
+            if(group.equals("wave5-campaign")){
+                Boolean legacy=groupOverride("wave4-campaign");
+                if(legacy!=null)return legacy;
+            }
+        }
+        return p.containsKey(k+".enabled")?bool(k+".enabled",defaultOn):bool(k,defaultOn);
+    }
+    private static Boolean groupOverride(String group){
+        String key="combatturbo.patch."+group;
+        String s=System.getProperty(key);
+        return s==null?null:parse(key,s);
+    }
+    boolean enabled(CombatPatch patch){return bool("enabled",true)&&bool("verify.bytecode",true)&&patchEnabled(patch)&&(!(patch instanceof MethodTimingProbe)||bool("telemetry.enabled",false));}
+}

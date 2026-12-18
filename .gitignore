@@ -1,0 +1,12 @@
+agent-mod/build/
+agent-mod/dist/
+release/
+tools/
+bench/
+decompiled/
+*.jar
+*.class
+*.log
+.env
+.9b-classes/
+

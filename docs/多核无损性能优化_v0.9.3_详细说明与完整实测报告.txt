@@ -1,0 +1,297 @@
+================================================================================
+  多核无损性能优化 v0.9.3（Starsector Multicore Optimizer）
+  详细说明与完整实测报告
+================================================================================
+
+适用游戏版本：远行星号（Starsector）0.98.5a-RC10 与 0.98a-RC8 双版本
+模组显示名称：多核无损性能优化
+英文备选名称：Starsector Multicore Optimizer
+内部标识符：  starsector_combat_turbo（请保持模组文件夹名为 starsector-combat-turbo）
+作者：        yaoshi
+开源协议：    MIT（内置重定位 ASM 9.7.1，BSD 3-Clause）
+更新日期：    2026-12-19
+
+--------------------------------------------------------------------------------
+一、核心定位与不可妥协的边界
+--------------------------------------------------------------------------------
+本 Mod 通过 JVM -javaagent 在类加载阶段对游戏本体核心类（com.fs.*）执行结构校验后的
+无损字节码优化，并内置双通道 6 核原版战斗 AI 并行调度器。
+
+1. 不修改任何游戏玩法数值（武器、舰船、技能、经济、掉率均保持原版）。
+2. 不削减 AI 思考频率（每帧仍按原版逻辑执行全部决策）。
+3. 100% 保留五档军官性格权重与原版行为风格。
+4. 不修改任何第三方 Mod 的类、脚本或 JAR 文件，不修改 starfarer_obf.jar 等游戏本体 JAR。
+5. 标记为 utility: true，不向存档写入任何非瞬态对象，支持老存档中途加入与安全移除。
+6. 所有补丁均采用 Fail-Open 安全设计：遇到不匹配的类结构或异常时自动保留原码/回退主线程。
+7. 零联网行为，不读取或写入游戏目录以外的任何文件。
+
+--------------------------------------------------------------------------------
+二、安装、验证、安全中途加入与安全移除（完整说明）
+--------------------------------------------------------------------------------
+【前置必读】
+- 本 Mod 需要通过 JVM -javaagent 启动参数在游戏启动前介入，仅在启动器勾选不会启用优化。
+- 必须保持模组文件夹为单层纯英文路径：
+  <游戏根目录>\mods\starsector-combat-turbo\mod_info.json
+- 请按游戏版本选择对应压缩包：
+  * starsector-combat-turbo-0.9.3-0.98.5a.zip  -> 0.98.5a-RC10
+  * starsector-combat-turbo-0.9.3-0.98a.zip    -> 0.98a-RC8
+  两包内的 3 个 JAR（agent/mod/installer）完全相同，仅 mod_info.json 的 gameVersion 不同。
+  Agent 运行时按核心类结构识别版本，不校验整份游戏 JAR，因此仅改文字/字体/界面的汉化不影响识别。
+
+【方式一：Windows 双击一键向导（推荐）】
+1. 安装与启用（支持老存档中途加入）：
+   - 将解压后的 starsector-combat-turbo 文件夹放入 <游戏根目录>\mods\ 下。
+   - 双击文件夹内的 install.bat，向导会自动检测游戏启动文件、先生成带时间戳的
+     .bak-combatturbo-* 备份文件，再原子写入 -javaagent 参数。
+   - 打开游戏启动器，勾选「多核无损性能优化」，启动游戏即可生效。
+2. 安全移除 / 移动游戏目录前：
+   - 第一步：先双击文件夹内的 uninstall.bat，一键清除启动参数并还原所有启动文件。
+   - 第二步：在启动器中取消勾选「多核无损性能优化」，然后删除 starsector-combat-turbo 文件夹。
+   - 整个过程不影响任何存档。
+3. 忘了先卸载、直接删除文件夹导致游戏打不开怎么办？（急救方法）
+   - 方法 A：用记事本打开游戏根目录的 vmparams（以及 starsector-core\starsector.bat，若存在），
+     删除包含 combat-turbo-agent.jar 的那一段参数后保存。
+   - 方法 B：直接把同目录下自动生成的 .bak-combatturbo-* 备份文件重命名覆盖原启动文件。
+
+【方式二：命令行模式（Windows / Linux / macOS）】
+install.bat 与 uninstall.bat 在带参数调用时保持纯命令行非交互行为：
+  Windows:
+    .\install.bat --dry-run      （仅预览将修改的文件，不写入）
+    .\install.bat --install      （写入启动参数并自动备份）
+    .\install.bat --status       （查看当前各启动文件挂载状态）
+    .\uninstall.bat --uninstall  （移除启动参数并自动备份）
+  Linux / macOS（需要 Java 17+）:
+    sh install.sh --dry-run
+    sh install.sh --install
+    sh install.sh --status
+    sh install.sh --uninstall
+
+【方式三：手动配置 vmparams（TriOS / Miko 等自定义启动器用户）】
+如果自动安装器跳过（SKIP）了自定义包装脚本，请自行在 JVM 参数栏、-classpath / -cp 之前添加：
+- 当启动工作目录为 starsector-core（默认官方 vmparams）：
+    -javaagent:../mods/starsector-combat-turbo/agent/combat-turbo-agent.jar
+- 当启动工作目录为游戏根目录：
+    -javaagent:mods/starsector-combat-turbo/agent/combat-turbo-agent.jar
+（Windows 环境下建议不要在 -javaagent 参数中出现中文路径，优先使用相对路径。）
+
+【安装器会改写哪些文件？】
+- 仅扫描游戏根目录及 starsector-core 下的 vmparams、fr.vmparams、starsector.bat、
+  starsector_minimal.bat、miko*.bat / mikohime*.bat、starsector.sh、starsector.command。
+- 每次改写前必先在同目录生成 <原文件名>.bak-combatturbo-<时间戳>-<随机码> 备份，
+  然后通过临时文件原子替换（ATOMIC_MOVE）。
+
+--------------------------------------------------------------------------------
+三、游戏内大地图控制面板（Ctrl + Shift + F7）与配置覆盖层
+--------------------------------------------------------------------------------
+- 大地图按 Ctrl + Shift + F7 打开原生风格控制面板（零前置、无需 LunaLib、零反射、
+  仅使用临时脚本注册，不写入存档）。
+- v0.9.3 正式版已移除战斗内状态角标与战斗热键，避免遮挡战斗界面或误触。
+- 面板功能：
+  1. 只读显示 Agent 挂载状态、版本号、补丁统计（已生效/已关闭/跳过/失败）、
+     多核 AI 线程数与熔断次数、当前配置来源。
+  2. 免重启一键暂停 / 恢复多核 AI 并行调度。
+  3. 6 组顶层开关（启用总开关、多核 AI、战斗核心 15 项、大地图核心 3 项、
+     诊断遥测、实验性可选优化），保存后下次重启游戏生效。
+  4. 恢复默认、一键写入诊断日志快照。
+- 界面文字自动跟随游戏 cjkMode 在中英文间切换，避免纯英文客户端缺字。
+- 用户设置保存路径：saves/common/combat_turbo_user.properties.data
+  （通过官方 writeTextFileToCommon API 写入，覆盖更新 Mod 文件夹不会丢失个人设置。）
+- 配置优先级：模组默认配置 < saves/common 用户覆盖 < JVM -Dcombatturbo.* 启动参数。
+
+--------------------------------------------------------------------------------
+四、全部优化项清单（默认开启 31 项 + 默认关闭 6 项）
+--------------------------------------------------------------------------------
+【A. 默认开启的 15 项战斗核心无损优化（Wave 1–3）】
+  1. patch.collision-grid.enabled
+     战斗碰撞网格扁平化存储与零分配小集合查询。
+  2. patch.listener-range-fastpath.enabled
+     六个武器射程监听器查询的空路径快速返回。
+  3. patch.ship-advance-empty-modules-guard.enabled
+     空模块舰船跳过临时集合分配，非空时复用舰船集合。
+  4. patch.repo-getlist-cache.enabled
+     ObjectRepository.getList 四槽类身份缓存（开启多核 AI 时自动同步保护）。
+  5. patch.fow-reveal-zero-alloc
+     战争迷雾网格揭示消除临时向量分配。
+  6. patch.fow-engine-cache
+     战斗引擎阵营 0/1 战争迷雾对象缓存。
+  7. patch.ship-advance-commands-fastpath
+     舰船命令推进空路径跳过与去重集合复用。
+  8. patch.ai-incoming-threat-nocopy
+     威胁组遍历免多余快照复制。
+  9. patch.ai-threat-eval-fastloop
+     威胁评估循环索引遍历与临时向量消除。
+ 10. patch.fleet-manager-deployed-index
+     已部署舰队成员 O(1) 引用索引。
+ 11. patch.attack-ai-fastpath
+     攻击 AI 临时向量复用与重入保护。
+ 12. patch.tesselator-bounds-cache
+     边界三角化顶点与颜色指令缓存重放（仅缓存 CPU 顶点数组并原样回放 GL11 调用）。
+ 13. patch.damage-color-cache
+     战损与尾迹整型 RGBA 颜色对象复用。
+ 14. patch.entities-a-no-boxing
+     实体属性归约原生浮点去装箱。
+ 15. patch.task-manager-readonly-view
+     内部只读战斗任务查询免列表拷贝。
+
+【B. 默认开启的双通道 6 核原版战斗 AI 并行调度器 + 12 项并发守卫（Wave 4）】
+ 16. patch.wave4-ai-parallel-loop
+     将合规原版舰船与战机的 BasicShipAI 调度到工作线程池（默认 6 线程，
+     可用 -Dcombatturbo.ai.workers=<N> 调整）；不合规对象自动走主线程安全通道，
+     异常自动整场熔断回退。
+ 17. patch.wave4-ai-guard-profiler
+ 18. patch.wave4-ai-guard-oo0o
+ 19. patch.wave4-ai-guard-attack-flag
+ 20. patch.wave4-ai-guard-bounds
+ 21. patch.wave4-ai-guard-mutable-stat
+ 22. patch.wave4-ai-guard-stat-bonus
+ 23. patch.wave4-ai-guard-ai-flags
+     （按波次隔离写前快照，消除跨舰 hasFlag -> getCustom TOCTOU 竞态。）
+ 24. patch.wave4-ai-guard-ship-target
+     （按波次隔离写前快照，消除跨舰 shipTarget 连读 NPE 窗口。）
+ 25. patch.wave4-ai-guard-custom-data
+ 26. patch.wave4-ai-guard-timeout-map
+ 27. patch.wave4-ai-guard-behavior-commit
+ 28. patch.wave4-ai-guard-dynamic-stats
+
+【C. 默认开启的 3 项大地图无损分配消除优化（Wave 4–5）】
+ 29. patch.campaign-market-fastpath=true
+     精准市场列表私有数组快照与稀疏 MutableStat 折叠。
+ 30. patch.campaign-entity-scripts-empty-guard=true
+     空实体脚本集合跳过临时副本分配。
+ 31. patch.campaign-memory-empty-guard=true
+     跳过已证实为空的过期/必需记忆条目遍历。
+
+【D. 默认关闭的可选/实验性/诊断项】
+（在 0.98.5a-RC10 中，除已移植的正则缓存外，其余未移植项即使手动开启也会保留原版路径。）
+  - patch.campaign-reach-economy-cache=false   大地图可达性/经济路径缓存
+  - patch.campaign-fleet-broadphase=false      大地图舰队宽相空间网格
+  - patch.campaign-pattern-cache=false         复用两个固定高亮标签正则
+  - patch.mod-profiler=false                   轻量实时按 Mod 耗时剖析器（排查用）
+  - patch.render-sprite-batch=false            实验性 OpenGL VBO 精灵合批（仅 0.98a）
+  - patch.render-engine-flame-batch=false      实验性 OpenGL VBO 尾焰合批（仅 0.98a）
+  - patch.method-timing.enabled=false          合成计时探针（仅开发测试用）
+
+【进阶配置文件与 JVM 参数】
+- 默认配置：mods/starsector-combat-turbo/config/combat_turbo.properties
+- 可用 -javaagent:<jar>=<配置路径> 指定外部配置文件。
+- 总开关：enabled=false 可停用全部字节码补丁。
+- 字节码校验：verify.bytecode=true（设为 false 将停止所有转换，不绕过校验）。
+- 日志路径：log.path=logs/combat-turbo.log（相对 Mod 目录或绝对路径）。
+- 组覆盖参数：-Dcombatturbo.patch.wave4-campaign=true、
+  -Dcombatturbo.patch.wave5-campaign=true、-Dcombatturbo.patch.wave5-render=true；
+  单项 -Dcombatturbo.patch.<id>=true|false 优先级高于组覆盖。
+
+--------------------------------------------------------------------------------
+五、兼容性与冲突详细说明
+--------------------------------------------------------------------------------
+1. 已实机联测前置（0.98.5a-RC10）：
+   - PatchLib 1.1.2（self-attach 正常共存）
+   - LunaLib 2.1.0
+   - MagicLib 1.6.3
+   - GraphicsLib 1.12.4
+   - LazyLib 3.0
+   - 0.98.5a 临时汉化 v3
+2. 与 BoxUtil（0.98a，OpenGL 4.3）共存审计结论：
+   - BoxUtil 不使用 -javaagent，也不改写 com.fs.*。
+   - 本 Mod 默认开启的 31 项补丁中 30 项为纯 CPU / AI / 大地图逻辑；唯一的
+     tesselator-bounds-cache 仅在 CPU 侧缓存 GLU 三角化顶点数组并原样回放 GL11 调用；
+     6 个 AI 工作线程从不接触 OpenGL；本 Mod 不修改任何 org.boxutil.* 类。
+   - 即使手动开启默认关闭的实验性渲染合批（仅 0.98a），GlBridge.admit() 也内置了
+     GL 4.1+ 着色器管线、FBO、多纹理与外部顶点属性自动回退守卫。
+3. 与 AI Tweaks 混装建议：
+   - AI Tweaks 会接管全图舰船的 BasicShipAI，使被接管舰船回落到单线程安全通道。
+   - 若想保留 AI Tweaks 的玩家辅助功能（自动瞄准/护盾辅助等）同时享受本 Mod 完整的
+     6 核原版 AI 加速与低分配，可在 LunaSettings 中开启「仅启用玩家辅助」
+     （aitweaks_use_vanilla_ai）。
+4. 已知冲突 Mod（请勿叠装）：
+   - StarsectorParallel（同属底层线程并行化，会与 AI 调度与并发守卫冲突）
+   - SSOptimizer（同属底层引擎改写类工具，叠加容易引起结构跳过或未知冲突）
+5. ASM 冲突防护：
+   - 本 Mod 内置重定位后的 ASM 9.7.1（io.combatturbo.shaded.org.objectweb.asm.*），
+     不与其他 Mod 自带的 org.objectweb.asm 产生版本冲突。
+
+--------------------------------------------------------------------------------
+六、完整原始实测报告（未美化纯数据）
+--------------------------------------------------------------------------------
+测试环境：隔离 ASCII 沙盒、官方 Zulu 17.0.10 LTS、1600×900 窗口、前台无最小化、
+          JFR 采样，每组完整实跑记录（不挑最优帧）。不同配置与 Mod 组合提升幅度会有差异。
+
+【1. 0.98.5a-RC10 · 6× 超大规模混战（压力极限场景）】
+条件：固定阵容 376 初始成员、同场平均约 770–802 个舰船/战机实体、600 帧预热 + 3600 帧采样、
+      固定步长 0.01s、同开 5 大前置。
+- 未装（C985_BASE）：
+  平均 FPS 10.740 | 平均帧时 93.106 ms | P95 121.303 / P99 168.117 ms
+  战斗模拟 advance 62.221 ms | 渲染 render 22.466 ms
+  JFR 总分配 114.62 GB（主线程 114.61 GB） | GC 暂停 64 次 / 6.012 ms
+- 已装（v0.9.1 CLEAN，英文）：
+  平均 FPS 15.330（+42.74%） | 平均帧时 65.230 ms（-29.94%） | P95 82.381 / P99 101.944 ms（-39.36%）
+  战斗模拟 advance 33.337 ms（-46.42%） | 渲染 render 23.990 ms
+  JFR 总分配 56.39 GiB（主线程 34.57 GiB） | GC 暂停 36 次 / 3.320 ms | 熔断 0
+- 已装（v0.9.2 CLEAN，汉化 v3，31/31 补丁，平均 802.3 实体）：
+  平均 FPS 14.659 | 1% low 7.572 FPS（高于英文 CLEAN 6.783） | 平均帧时 68.216 ms
+  P95 88.426 / P99 108.773 ms | 战斗模拟 advance 34.989 ms | 渲染 render 24.711 ms
+  JFR 总分配 55.07 GiB（主线程 34.79 GiB） | GC 暂停 36 次 / 2.719 ms | 熔断 0
+- 已装（v0.9.2 TELEM，汉化 v3，31/31 补丁，平均 775.2 实体）：
+  平均 FPS 15.366 | 平均帧时 65.080 ms | P95 82.488 / P99 104.161 ms
+  战斗模拟 advance 33.484 ms | 渲染 render 23.560 ms
+  JFR 总分配 55.70 GiB（主线程 34.45 GiB） | GC 暂停 36 次 / 2.540 ms
+  6 个 AI 工作线程 Q1–Q4 全程活跃（187–321 采样/季），熔断 0，新增 ERROR 0，
+  PatchLib 1.1.2 self-attach 正常共存。
+
+【2. 0.98.5a-RC10 · 常规 400 DP 玩家战斗（解除 60 FPS 锁帧，同阵容同种子）】
+条件：原版 defaultBattleSize=400（双方各 13 艘 200 DP 混编舰队）、native dt、
+      vsync=false、fps=1000、3600 采样帧。
+- 1× 未装（BASE）：
+  平均 106.614 FPS | 1% low 70.25 | P99 12.171 ms | ≥60 FPS 99.83%
+  JFR 总分配 5.25 GiB | GC 暂停 4 次（0.895 ms）
+- 1× 已装（v0.9.1）：
+  平均 103.941 FPS（-2.51%） | 1% low 74.27 | P99 11.694 ms | ≥60 FPS 99.92%
+  JFR 总分配 4.14 GiB（-21.2%） | GC 暂停 0 次
+- 6× 未装（BASE）：
+  平均 132.478 FPS | 1% low 73.24 | P99 11.335 ms | ≥60 FPS 99.86%
+  JFR 总分配 5.77 GiB | GC 暂停 4 次（0.912 ms）
+- 6× 已装（v0.9.1）：
+  平均 131.824 FPS（-0.49%） | 1% low 87.03（+18.8%） | P99 10.648 ms | ≥60 FPS 100.00%
+  JFR 总分配 3.93 GiB（-31.9%） | GC 暂停 0 次
+诚实说明：常规 400 DP 战斗本身已跑 100+ FPS，瓶颈在渲染不在逻辑模拟，因此平均帧基本持平；
+实际收益体现在 1% low 下限抬升、堆分配减少 21%–32%、窗口内 GC 暂停清零。
+
+【3. 0.98a-RC8 · 6× 极限战 3×3 交错 A/B（多核 AI 调度器专项消融）】
+条件：bench_extreme，固定 6× 加速、0.01s 步长、600 预热 + 5400 采样帧，
+      A1->B1->A2->B2->A3->B3 串行交错（A 组为已开 15 项基础补丁但单核 AI；B 组开启 6 核并行 AI）。
+- 整帧平均墙钟 wall_ms：54.957 ms -> 40.936 ms（-25.51%）
+- 战斗模拟 combat_advance_ms：33.642 ms -> 19.922 ms（-40.78%）
+- 快通道占比 / 熔断：67.02% 走多核快通道 / 熔断 0
+- 战果一致性（总击杀 / 最终总 HP）：135.7 / 1,043,721 vs 135.3 / 1,043,004
+
+【4. 大地图 4× · 45 游戏日跨两月界巡航】
+- 0.98a-RC8 未装（Vanilla）：未锁帧均帧 3.852 ms | JFR 总分配 26.388 GB
+- 0.98a-RC8 已装（6 项战役补丁全开）：均帧 3.911 ms（sim -4.28%） | 总分配 15.087 GB（-42.83%）
+  （默认开启的 3 项无损分配消除补丁约降 25%–43%）
+- 0.98.5a-RC10 未装（BASE + 5 大前置，锁 60）：57.875 FPS | 总分配 5.40 GB | GC 4 次（0.251 ms）
+- 0.98.5a-RC10 已装（v0.9.0 CLEAN，锁 60）：58.301 FPS | 总分配 3.32 GB（-38.56%） | GC 0 次
+- 0.98.5a-RC10 已装（v0.9.2 + 汉化 v3，锁 60）：58.221 FPS | 总分配 3.07 GiB | GC 0 次
+
+--------------------------------------------------------------------------------
+七、发行包校验码（SHA-256）
+--------------------------------------------------------------------------------
+1. starsector-combat-turbo-0.9.3-0.98.5a.zip（适用 0.98.5a-RC10）
+   大小：813,300 字节（12 项）
+   SHA-256：0174143C159BE2F929585A03D9C2E886AC2BA5FEBC71A68BA94BD70ACEBC05EF
+
+2. starsector-combat-turbo-0.9.3-0.98a.zip（适用 0.98a-RC8）
+   大小：813,297 字节（12 项）
+   SHA-256：A54C2E38AC3A988C7A147779B285667CB225A25FB8C5219E1564E9ADD2942DB7
+
+--------------------------------------------------------------------------------
+八、授权、生成式 AI 声明与问题反馈
+--------------------------------------------------------------------------------
+- 开源协议：MIT（见压缩包内 LICENSE）；第三方 ASM 9.7.1 为 BSD 3-Clause（见 THIRD-PARTY-ASM.txt）。
+- 生成式 AI 辅助声明：本项目代码编写、测试脚本与文档整理使用了生成式 AI 辅助；
+  所有字节码补丁均在本地 Corretto JDK 21 与 Zulu JRE 17.0.10 双运行时下通过三级字节码校验
+  （CheckClassAdapter / BasicVerifier / SimpleVerifier）、无反射发行审计及真实引擎压测回归验证。
+- 反馈问题时请附上：
+  1. 游戏版本号（0.98a-RC8 或 0.98.5a-RC10）及是否使用汉化包；
+  2. mods/starsector-combat-turbo/logs/combat-turbo.log；
+  3. starsector-core/starsector.log；
+  4. 是否同时启用了 AI Tweaks / StarsectorParallel / SSOptimizer / BoxUtil 等 Mod。
