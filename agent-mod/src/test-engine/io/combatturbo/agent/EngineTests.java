@@ -119,6 +119,69 @@ public final class EngineTests {
             grid.addCell(1,1,"new");ok(grid.query(1,1,1,1).next().equals("new"));
         }finally{service.shutdownNow();}
         pass("grid created by worker; owner publication blocks foreign writers; releases after barrier");
+        v094Tests();
         System.out.println("ENGINE "+passed+"/"+passed);
+    }
+    static void v094Tests()throws Exception{
+        // 1. Pure-Java Hierarchy.parseHeader ignores future major versions (70 = Java 26, 75 = Java 31) and handles all CP tags.
+        ClassWriter cw=new ClassWriter(0);
+        cw.visit(Opcodes.V17,ACC_PUBLIC|ACC_SUPER,"fixture/FutureChild",null,"java/util/AbstractList",new String[]{"java/io/Serializable","java/lang/Cloneable"});
+        cw.visitField(ACC_PRIVATE|ACC_STATIC|ACC_FINAL,"LVAL","J",null,42L).visitEnd();
+        cw.visitField(ACC_PRIVATE|ACC_STATIC|ACC_FINAL,"DVAL","D",null,3.5d).visitEnd();
+        byte[] baseBytes=cw.toByteArray();
+        for(int major:List.of(70,75)){
+            byte[] future=baseBytes.clone();
+            future[6]=(byte)(major>>>8);future[7]=(byte)(major&0xff);
+            var info=Hierarchy.parseHeader(future,"fixture/FutureChild");
+            ok("java/util/AbstractList".equals(info.parent())&&info.interfaces().equals(List.of("java/io/Serializable","java/lang/Cloneable"))&&!info.itf());
+        }
+        // Verify ASM 9.9.1 ClassReader parses Java 26 (major 70) without Unsupported class file major version 70.
+        byte[] j26=baseBytes.clone();j26[6]=0;j26[7]=70;
+        var parsed=new ClassNode();new ClassReader(j26).accept(parsed,ClassReader.SKIP_CODE|ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
+        ok("fixture/FutureChild".equals(parsed.name));
+        // 2. Verify Hierarchy handles major-70 class loaded from a custom ClassLoader in common()/assign().
+        class FutureLoader extends ClassLoader{
+            FutureLoader(){super(SYS);}
+            @Override public java.io.InputStream getResourceAsStream(String name){
+                if("fixture/FutureChild.class".equals(name))return new java.io.ByteArrayInputStream(j26);
+                return SYS.getResourceAsStream(name);
+            }
+        }
+        var fh=new Hierarchy(new FutureLoader(),BytecodeChecks.read(fixture("h",false,false)));
+        ok(fh.assign("java/util/List","fixture/FutureChild")&&fh.common("fixture/FutureChild","java/util/ArrayList").equals("java/util/AbstractList"));
+        pass("v0.9.4 pure-Java Hierarchy.parseHeader (major 70/75) and ASM 9.9.1 major-70 ClassReader");
+
+        // 3. Exact dotted-name detection: declared dotted field, declared dotted method, NameAndType ref, and clean class.
+        ClassWriter df=new ClassWriter(0);df.visit(V17,ACC_PUBLIC|ACC_SUPER,"com/fs/fake/DottedField",null,"java/lang/Object",null);
+        df.visitField(ACC_PRIVATE,"String.super","F",null,null).visitEnd();df.visitEnd();
+        ClassWriter dm=new ClassWriter(0);dm.visit(V17,ACC_PUBLIC|ACC_SUPER,"com/fs/fake/DottedMethod",null,"java/lang/Object",null);
+        MethodVisitor dmm=dm.visitMethod(ACC_PRIVATE,"return.super","()V",null,null);dmm.visitCode();dmm.visitInsn(RETURN);dmm.visitMaxs(0,0);dmm.visitEnd();dm.visitEnd();
+        ClassWriter dr=new ClassWriter(0);dr.visit(V17,ACC_PUBLIC|ACC_SUPER,"com/fs/fake/DottedRef",null,"java/lang/Object",null);
+        MethodVisitor drm=dr.visitMethod(ACC_PUBLIC,"go","(Lcom/fs/fake/DottedField;)F",null,null);drm.visitCode();drm.visitVarInsn(ALOAD,1);drm.visitFieldInsn(GETFIELD,"com/fs/fake/DottedField","String.super","F");drm.visitInsn(FRETURN);drm.visitMaxs(1,2);drm.visitEnd();dr.visitEnd();
+        ClassWriter cl=new ClassWriter(0);cl.visit(V17,ACC_PUBLIC|ACC_SUPER,"com/fs/fake/CleanCore",null,"java/lang/Object",null);
+        cl.visitField(ACC_PRIVATE,"ok","I",null,null).visitEnd();
+        MethodVisitor clm=cl.visitMethod(ACC_PUBLIC,"<init>","()V",null,null);clm.visitCode();clm.visitVarInsn(ALOAD,0);clm.visitMethodInsn(INVOKESPECIAL,"java/lang/Object","<init>","()V",false);clm.visitInsn(RETURN);clm.visitMaxs(1,1);clm.visitEnd();cl.visitEnd();
+        ok(BytecodeChecks.hasDottedMemberName(df.toByteArray()));
+        ok(BytecodeChecks.hasDottedMemberName(dm.toByteArray()));
+        ok(BytecodeChecks.hasDottedMemberName(dr.toByteArray()));
+        ok(!BytecodeChecks.hasDottedMemberName(cl.toByteArray()));
+        pass("v0.9.4 BytecodeChecks.hasDottedMemberName (field/method/NameAndType/clean)");
+
+        // 4. PatchEngine strictCflhDottedNames skips dotted com/fs/* classes while still patching clean com/fs/* classes.
+        CombatPatch anyFs=new CombatPatch(){
+            public String id(){return "strict-cflh-test";} public String description(){return "test";} public boolean defaultEnabled(){return true;}
+            public boolean targetCandidateFilter(String n){return n.startsWith("com/fs/fake/");}
+            public MatchPlan inspect(ClassNode n){return MatchPlan.hit("probe","()V");}
+            public void apply(ClassNode n,MatchPlan p){}
+            public boolean postVerify(ClassNode n){return true;}
+        };
+        Properties sp=new Properties();sp.setProperty("patch.strict-cflh-test","true");
+        PatchEngine strict=new PatchEngine(new Config(sp),List.of(anyFs),true);
+        ok(strict.transform(SYS,"com/fs/fake/DottedField",null,null,df.toByteArray())==null);
+        ok(TurboRuntime.entry("strict-cflh-test").state()==SKIPPED_STRUCTURAL);
+        ok(TurboRuntime.entry("strict-cflh-test").reason().contains("strict ClassFileLoadHook"));
+        ok(strict.transform(SYS,"com/fs/fake/CleanCore",null,null,cl.toByteArray())!=null);
+        ok(TurboRuntime.snapshot().contains("com/fs/fake/CleanCore=Entry[state=APPLIED"));
+        pass("v0.9.4 PatchEngine strictCflhDottedNames skips dotted com/fs/* and patches clean com/fs/*");
     }
 }

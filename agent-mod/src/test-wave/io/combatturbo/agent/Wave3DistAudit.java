@@ -18,7 +18,7 @@ public final class Wave3DistAudit {
             try(var files=Files.walk(base)){files.filter(p->p.toString().endsWith(".class")).forEach(p->production.add(base.relativize(p).toString().replace('\\','/')));}
             try(var jar=new JarFile(dist.resolve(pair.getKey()).toFile())){
                 int major=0,shaded=0,classes=0;
-                if(agent&&!"0.9.3".equals(jar.getManifest().getMainAttributes().getValue("Implementation-Version")))throw new AssertionError("manifest version");
+                if(agent&&!"0.9.4".equals(jar.getManifest().getMainAttributes().getValue("Implementation-Version")))throw new AssertionError("manifest version");
                 if(agent&&!"true".equalsIgnoreCase(jar.getManifest().getMainAttributes().getValue("Can-Retransform-Classes")))throw new AssertionError("manifest retransform capability");
                 for(var entry:Collections.list(jar.entries())){
                     String name=entry.getName();if(!name.endsWith(".class"))continue;
@@ -58,13 +58,13 @@ public final class Wave3DistAudit {
             }
         }
         String readme=Files.readString(dist.resolve("README.md")),json=Files.readString(dist.resolve("mod_info.json"));
-        if(!json.matches("(?s).*?\"version\"\\s*:\\s*\"0\\.9\\.3\".*"))throw new AssertionError("mod_info version");
+        if(!json.matches("(?s).*?\"version\"\\s*:\\s*\"0\\.9\\.4\".*"))throw new AssertionError("mod_info version");
         if(!json.matches("(?s).*?\"utility\"\\s*:\\s*\"true\".*"))throw new AssertionError("mod_info utility flag");
         String version = "(?:0\\.98a-RC8|0\\.98\\.5a-RC10)";
         if(args.length>2) version = java.util.regex.Pattern.quote(args[2]);
         if(!json.matches("(?s).*?\"gameVersion\"\\s*:\\s*\""+version+"\".*"))throw new AssertionError("mod_info gameVersion");
         if(!readme.contains("0.98a-RC8")||!readme.contains("0.98.5a-RC10")||
-           !Files.readString(dist.resolve("CHANGELOG.md")).contains("## 0.9.3"))throw new AssertionError("dual release docs");
+           !Files.readString(dist.resolve("CHANGELOG.md")).contains("## 0.9.4"))throw new AssertionError("dual release docs");
         Properties props=new Properties();try(var reader=Files.newBufferedReader(dist.resolve("config/combat_turbo.properties"))){props.load(reader);}
         Set<String> perf = Set.of("collision-grid","listener-range-fastpath","ship-advance-empty-modules-guard","repo-getlist-cache","fow-reveal-zero-alloc","fow-engine-cache","ship-advance-commands-fastpath","ai-incoming-threat-nocopy","ai-threat-eval-fastloop","fleet-manager-deployed-index","attack-ai-fastpath","tesselator-bounds-cache","damage-color-cache","entities-a-no-boxing","task-manager-readonly-view");
         Set<String> actual = new HashSet<>();
@@ -121,6 +121,6 @@ public final class Wave3DistAudit {
             }
         }
         if (!expectedRegistered.equals(actualWave4)) throw new AssertionError("Wave 4/5 registration: "+actualWave4);
-        System.out.println("W093AUDIT versions agree (0.9.3); utility=true; LICENSE+CHANGELOG present; campaign allocation killers default on; experimental Wave 5 render defaults off; overrides verified");
+        System.out.println("W094AUDIT versions agree (0.9.4); utility=true; LICENSE+CHANGELOG present; campaign allocation killers default on; experimental Wave 5 render defaults off; overrides verified");
     }
 }

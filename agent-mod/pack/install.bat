@@ -9,7 +9,7 @@ if not "%~1"=="" goto :cli
 chcp 65001 >nul
 echo.
 echo ================================================================
-echo   多核无损性能优化 v0.9.3 - 一键启用向导
+echo   多核无损性能优化 v0.9.4 - 一键启用向导
 echo ================================================================
 echo 正在自动检测游戏启动文件并添加启动参数（修改前会自动备份）...
 echo.
@@ -17,9 +17,17 @@ echo.
 set "rc=%errorlevel%"
 echo.
 if "%rc%"=="0" goto :ok
+if "%rc%"=="9009" goto :nojava
 echo [启用失败] 错误码：%rc%
-echo 请确认本文件夹已解压到 游戏根目录\mods\starsector-combat-turbo\ 下，
-echo 或查看上方提示，必要时参考 README.md 手动配置 vmparams。
+echo 请逐项排查：
+echo   1. 解压路径须为 游戏根目录\mods\starsector-combat-turbo\install.bat（不要多套一层文件夹）；
+echo   2. 若使用 Miko（Miko_Simple.txt）或其他第三方 Java 启动器，请按 README.md 手动在对应参数文件中加入 -javaagent；
+echo   3. 查看上方英文报错信息，或把窗口截图反馈给作者。
+goto :done
+
+:nojava
+echo [启用失败] 错误码：9009（未找到 Java 运行时）
+echo 请确认游戏根目录存在 jre\bin\java.exe，或已安装 Java 17+ 并配置 JAVA_HOME。
 goto :done
 
 :ok

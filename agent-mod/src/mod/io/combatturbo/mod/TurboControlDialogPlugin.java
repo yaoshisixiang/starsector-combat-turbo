@@ -181,6 +181,16 @@ final class TurboControlDialogPlugin implements InteractionDialogPlugin {
             Color patchColor = (st.skipped > 0 || st.failed > 0) ? neg : (st.active ? pos : gray);
             scrollEl.addPara(patchLine, patchColor, 3f);
 
+            if (st.active && st.cflhStrictDotted) {
+                String jv = System.getProperty("java.version", "");
+                String warnText = cjk
+                    ? ("Java 版本保护：当前 JVM（" + (jv.isEmpty() ? "严格校验模式" : ("Java " + jv))
+                        + "）对 -javaagent 强制校验原版混淆字段名，已自动跳过含点号的核心类以防止崩溃。如需启用全部 31 项优化（含 6 核 AI 并行），请使用 Java 17 / 21 / 23 / 24。")
+                    : ("Java Guard: This JVM (" + (jv.isEmpty() ? "strict CFLH mode" : ("Java " + jv))
+                        + ") strictly enforces field/method name verification for -javaagent; dotted obfuscated core classes were skipped safely to prevent crashes. Use Java 17 / 21 / 23 / 24 for all 31 patches.");
+                scrollEl.addPara(warnText, neg, 3f);
+            }
+
             String aiText;
             Color aiColor;
             if (!st.active || !st.aiRequested) {

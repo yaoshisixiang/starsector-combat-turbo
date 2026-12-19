@@ -30,15 +30,15 @@ try {
     try {
         $reader=[IO.StreamReader]::new($agent.GetEntry('META-INF/MANIFEST.MF').Open())
         try {
-            if($reader.ReadToEnd() -notmatch '(?m)^Implementation-Version: 0\.9\.3\r?$'){
-                throw 'Build v0.9.3 before packaging'
+            if($reader.ReadToEnd() -notmatch '(?m)^Implementation-Version: 0\.9\.4\r?$'){
+                throw 'Build v0.9.4 before packaging'
             }
         } finally { $reader.Dispose() }
     } finally { $agent.Dispose() }
     foreach($code in $targets.Keys){
         $ver=$targets[$code]
         Set-TurboGameVersion (Join-Path $work "$rootName/mod_info.json") $ver
-        $temp=Join-Path $work "$rootName-0.9.3-$code.zip"
+        $temp=Join-Path $work "$rootName-0.9.4-$code.zip"
         # Explicit entry names keep ASCII-forward-slash ZIP paths even on .NET Framework.
         $writer=[IO.Compression.ZipFile]::Open($temp,[IO.Compression.ZipArchiveMode]::Create)
         try {
@@ -60,7 +60,7 @@ try {
                     if($file -eq 'mod_info.json'){
                         $reader=[IO.StreamReader]::new($stream)
                         try { $meta=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-                        if($meta.version -cne '0.9.3' -or $meta.gameVersion -cne $ver -or $meta.utility -isnot [string] -or $meta.utility -cne 'true'){
+                        if($meta.version -cne '0.9.4' -or $meta.gameVersion -cne $ver -or $meta.utility -isnot [string] -or $meta.utility -cne 'true'){
                             throw "ZIP metadata mismatch: $temp"
                         }
                     }elseif((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $expected[$file]){
@@ -72,12 +72,12 @@ try {
     }
     [void][IO.Directory]::CreateDirectory($Release)
     foreach($code in $targets.Keys){
-        $name="$rootName-0.9.3-$code.zip"
+        $name="$rootName-0.9.4-$code.zip"
         $dest=Join-Path $Release $name
         if(Test-Path -LiteralPath $dest){ throw "Frozen release already exists: $dest" }
     }
     foreach($code in $targets.Keys){
-        $name="$rootName-0.9.3-$code.zip"
+        $name="$rootName-0.9.4-$code.zip"
         $dest=Join-Path $Release $name
         Copy-Item -LiteralPath (Join-Path $work $name) -Destination $dest
         Get-FileHash -LiteralPath $dest -Algorithm SHA256

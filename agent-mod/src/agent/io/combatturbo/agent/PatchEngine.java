@@ -8,9 +8,14 @@ import static io.combatturbo.agent.TurboRuntime.State.*;
 public final class PatchEngine implements ClassFileTransformer {
     private final List<CombatPatch> active;
     private final boolean testFixtures=Boolean.getBoolean("combatturbo.testFixtures");
+    private final boolean strictCflhDottedNames;
     List<String> activeIds(){return active.stream().map(CombatPatch::id).toList();}
     private static final String TAG="Lio/combatturbo/agent/Ownership;";
     PatchEngine(Config c,List<CombatPatch> all){
+        this(c,all,Boolean.getBoolean("combatturbo.test.strictCflh"));
+    }
+    PatchEngine(Config c,List<CombatPatch> all,boolean strictCflhDottedNames){
+        this.strictCflhDottedNames=strictCflhDottedNames;
         var on=new ArrayList<CombatPatch>();var ids=new HashSet<String>();
         for(var p:all){if(!ids.add(p.id()))throw new IllegalArgumentException("duplicate id "+p.id());
             boolean ok=c.enabled(p);if(ok)on.add(p);
@@ -36,12 +41,19 @@ public final class PatchEngine implements ClassFileTransformer {
         var profile=VersionProfile.detect(loader);
         try(var scope=profile.enter()){
         byte[] current=bytes;
+        Boolean hasDotted=null;
         for(CombatPatch p:active){
             long t=0;
             try{
                 if(!p.targetCandidateFilter(name))continue;
                 if(profile==VersionProfile.UNKNOWN && name.startsWith("com/fs/") && VersionProfile.sensitive(p.id())){
                     TurboRuntime.report(p.id(),SKIPPED_STRUCTURAL,"unknown or mixed core symbols",name,0);continue;
+                }
+                if(strictCflhDottedNames && name.startsWith("com/fs/")){
+                    if(hasDotted==null)hasDotted=BytecodeChecks.hasDottedMemberName(current);
+                    if(hasDotted){
+                        TurboRuntime.report(p.id(),SKIPPED_STRUCTURAL,"JVM enforces strict ClassFileLoadHook name verification (Java "+Runtime.version().feature()+"); class has pre-existing dotted obfuscated member names",name,0);continue;
+                    }
                 }
                 t=System.nanoTime();ClassNode probe=BytecodeChecks.read(current);
                 if(!name.equals(probe.name))throw new IllegalArgumentException("candidate internal name mismatch");

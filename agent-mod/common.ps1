@@ -5,7 +5,7 @@ $bin=if ($env:TURBO_JDK_BIN) {$env:TURBO_JDK_BIN} else {'F:/jdk21/jdk21.0.13_0/b
 $Game=if ($env:TURBO_GAME_ROOT) {$env:TURBO_GAME_ROOT} else {'E:/'+(-join [char[]](0x8fdc,0x884c,0x661f,0x53f7))+'0.98.2'}
 $Api=Join-Path $Game 'starsector-core/starfarer.api.jar'
 $toolsDir=Join-Path (Split-Path -Parent $Root) 'tools'
-$Asms=@('asm','asm-tree','asm-commons','asm-util','asm-analysis') | ForEach-Object {Join-Path $toolsDir ($_+'-9.7.1.jar')}
+$Asms=@('asm','asm-tree','asm-commons','asm-util','asm-analysis') | ForEach-Object {Join-Path $toolsDir ($_+'-9.9.1.jar')}
 $lib=$Asms -join ';'
 $dist=Join-Path $Root 'dist/starsector-combat-turbo'
 # Independent output slots let two real-root regression runs use the same sources without racing.

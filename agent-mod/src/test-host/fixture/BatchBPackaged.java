@@ -24,7 +24,10 @@ public final class BatchBPackaged {
         }
         var capture=new Object(){ClassFileTransformer transformer;};
         var inst=(Instrumentation)Proxy.newProxyInstance(loader,new Class[]{Instrumentation.class},(p,m,a)->{
-            check(m.getName().equals("addTransformer")&&Boolean.TRUE.equals(a[1]),"unexpected instrumentation operation");
+            String mn=m.getName();
+            if(mn.equals("addTransformer")&&Boolean.FALSE.equals(a[1]))return null;
+            if(mn.equals("removeTransformer"))return Boolean.TRUE;
+            check(mn.equals("addTransformer")&&Boolean.TRUE.equals(a[1]),"unexpected instrumentation operation");
             capture.transformer=(ClassFileTransformer)a[0];return null;
         });
         Path config=Path.of(args[1],"wave3-060-packaged.properties");

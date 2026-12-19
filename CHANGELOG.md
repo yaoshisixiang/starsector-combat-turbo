@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.4
+
+- **Java 26 兼容性修复与防崩溃保护**：
+  - 将内嵌的 OW2 ASM 从 `9.7.1` 升级至 **`9.9.1`**（支持 Java 26 / class file major 70）。
+  - 重写 `Hierarchy` 类继承头解析为版本无关的纯字节流解析，彻底消除高版本 JDK（Java 25/26/27+）下因 `Unsupported class file major version` 导致的批量校验回滚。
+  - 新增运行期 `CflhNameVerifierProbe` 探针与 `PatchEngine` 安全跳过保护：当 JVM（如 Java 26 HotSpot 或开启 `-Xverify:all`）对 `-javaagent` 修改后的类强制执行合法成员名校验时，自动跳过包含原版点号混淆成员名（如 `String.super`）的核心类以杜绝 `ClassFormatError` 崩溃，其余不含点号的核心类仍可安全生效；同时在日志与 `Ctrl + Shift + F7` 控制面板显示明确提示（如需启用全部 31 项优化含 6 核 AI 并行，请使用 Java 17 / 21 / 23 / 24）。
+- **安装脚本提示优化**：`install.bat` 遇到错误码 `9009`（未找到 Java）或其他错误码时输出更清晰的中文排查步骤。
+
 ## 0.9.3
 
 - **中文直白命名与一键安装/卸载向导**：

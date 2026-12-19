@@ -1,4 +1,4 @@
-# 多核无损性能优化 v0.9.3（Starsector Multicore Optimizer）
+# 多核无损性能优化 v0.9.4（Starsector Multicore Optimizer）
 
 适用于远行星号（Starsector）`0.98a-RC8`和 `0.98.5a-RC10`的战斗与战役地图性能优化框架。
 
@@ -12,7 +12,7 @@
 1. 本 Mod 需要通过 JVM `-javaagent` 参数在游戏启动前介入，仅在启动器勾选 Mod 不会启用优化。
 2. 建议保持本 Mod 文件夹名为纯英文 `starsector-combat-turbo`（不要改名或套多层目录），解压后结构应为：
    `<游戏根目录>/mods/starsector-combat-turbo/mod_info.json`
-3. 请下载与游戏版本对应的压缩包：`starsector-combat-turbo-0.9.3-0.98a.zip` 对应 **0.98a-RC8**，`starsector-combat-turbo-0.9.3-0.98.5a.zip` 对应 **0.98.5a-RC10**。两包的三个 JAR 完全相同，只为启动器匹配而设置不同的 `mod_info.json` 游戏版本。Agent 根据核心类识别版本，不校验整份游戏 JAR；仅改文字、字体或界面的汉化不影响识别。
+3. 请下载与游戏版本对应的压缩包：`starsector-combat-turbo-0.9.4-0.98a.zip` 对应 **0.98a-RC8**，`starsector-combat-turbo-0.9.4-0.98.5a.zip` 对应 **0.98.5a-RC10**。两包的三个 JAR 完全相同，只为启动器匹配而设置不同的 `mod_info.json` 游戏版本。Agent 根据核心类识别版本，不校验整份游戏 JAR；仅改文字、字体或界面的汉化不影响识别。
 
 ### 方式一：双击一键向导（推荐，Windows）
 1. **安装与启用（支持老存档中途加入）**：
@@ -63,7 +63,8 @@
 
 - **与 `BoxUtil`（0.98a）共存说明**：`BoxUtil` 基于 OpenGL 4.3 渲染管线，不使用 `-javaagent` 也不修改 `com.fs.*`。本 Mod 默认开启的 31 项优化中 30 项为纯 CPU / AI / 大地图逻辑，唯一的三角化缓存仅缓存 CPU 顶点数组并原样回放 `GL11` 调用，6 个 AI 工作线程从不接触 OpenGL，且不修改任何 `org.boxutil.*` 类。即使手动开启默认关闭的实验性渲染合批（仅限 0.98a），也有 GL 4.1+ 着色器管线、FBO 与多纹理状态自动回退守卫。
 - **已知互斥 Mod**：`StarsectorParallel`、`SSOptimizer`（均修改同一类游戏核心战斗逻辑或调度路径，请勿同时启用）。
-- **纯引擎边界**：本 Mod 只转换 `com.fs.*` 游戏本体类，不改写第三方 Mod。设计上面向 `GraphicsLib`、`BoxUtil`、`Particle Engine`、`LazyLib`、`MagicLib`、`LunaLib`、`Nexerelin`、`Industrial.Evolution`、`Ship Mastery System`、`Quality Captains`、`StarLords`、`Tahlan Shipworks`、`UNGP` 等常见大型 Mod 组合；内置重定位的 ASM 9.7.1（`io.combatturbo.shaded.org.objectweb.asm.*`），减少与模组自带 ASM 的冲突；离线共存测试不等于验证所有运行时加载顺序。
+- **纯引擎边界**：本 Mod 只转换 `com.fs.*` 游戏本体类，不改写第三方 Mod。设计上面向 `GraphicsLib`、`BoxUtil`、`Particle Engine`、`LazyLib`、`MagicLib`、`LunaLib`、`Nexerelin`、`Industrial.Evolution`、`Ship Mastery System`、`Quality Captains`、`StarLords`、`Tahlan Shipworks`、`UNGP` 等常见大型 Mod 组合；内置重定位的 ASM 9.9.1（`io.combatturbo.shaded.org.objectweb.asm.*`），减少与模组自带 ASM 的冲突；离线共存测试不等于验证所有运行时加载顺序。
+- **Java 版本兼容性**：全面支持官方 Java 17 以及 Java 21 / 23 / 24。v0.9.4 已升级内嵌 ASM 至 9.9.1 并改为纯字节流类头解析（支持 class file major 70+），同时对 Java 26 等会无视 `-noverify`、强制校验 `-javaagent` 修改类字段名的 JVM 自动跳过含原版点号混淆成员名（如 `String.super`）的核心类以防崩溃；如需启用全部 31 项优化（含 6 核战斗 AI 并行），请使用 Java 17 / 21 / 23 / 24。
 - **0.9.2 并发修复**：保护原版 AI 共用的战斗数据、超时表和动态属性首次创建；保留合规 `BasicShipAI` 六线程调度。渲染批处理仍默认关闭。
 - **0.9.1 多核 AI 并发隔离与兼容性**：双通道 6 核原版 AI 调度器（Dual-Lane）采用按波次写前快照隔离跨舰 `ShipwideAIFlags` 与 `Ship.shipTarget` 读取，同时细分检查舰船挂载的监听器，放行 `Ship Mastery System` 等 Mod 挂载的非 AI 阶段监听器（如 `DamageListener` / `AdvanceableListener`），仅在检测到第三方 AI 射程监听器或自定义舰船 AI 时自动切回单线程安全通道。
 - **与 `AI Tweaks` 联装建议**：`AI Tweaks` 会接管全图舰船的 `BasicShipAI` 并产生大量对象分配，同时让接管舰船回落到安全通道。如果希望保留 `AI Tweaks` 的玩家辅助功能（自动瞄准/护盾辅助等）同时享受本 Mod 完整的 6 核原版 AI 加速与低 GC 分配，可在游戏内 LunaSettings 中将 `AI Tweaks` 的「仅启用玩家辅助」（`aitweaks_use_vanilla_ai`）设为开启。
@@ -128,7 +129,7 @@ RC10 已移植正则缓存，未移植的 reach/fleet 宽相、Mod 性能剖析�
 .\build.ps1
 .\test.ps1
 ```
-- 构建目标 `--release 17`，零外部下载，使用本地 ASM 9.7.1 并重定位至 `io.combatturbo.shaded.org.objectweb.asm.*`；发行 JAR 不含任何游戏本体类、LWJGL 类、测试替身或未重定位 ASM 类。
+- 构建目标 `--release 17`，零外部下载，使用本地 ASM 9.9.1 并重定位至 `io.combatturbo.shaded.org.objectweb.asm.*`；发行 JAR 不含任何游戏本体类、LWJGL 类、测试替身或未重定位 ASM 类。
 - `test.ps1` 自动在 Corretto JDK 21 与 Zulu JRE 17.0.10 双运行时下执行字节码三级校验（`CheckClassAdapter` + `BasicVerifier` + 无反射 `SimpleVerifier`）、发行审计、双 Agent 重转换共存、安装器用例与全部单元/集成测试；可用 `TURBO_JDK_BIN`、`TURBO_GAME_ROOT`、`TURBO_BUILD_JAVA` 覆盖默认工具路径。
 - 许可协议见同目录 `LICENSE`（MIT）与 `THIRD-PARTY-ASM.txt`（ASM BSD 3-Clause），版本变更见 `CHANGELOG.md`。
 

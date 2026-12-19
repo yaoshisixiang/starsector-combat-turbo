@@ -1,4 +1,5 @@
 package io.combatturbo.agent;
+import java.io.*;
 import java.util.*;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
@@ -19,6 +20,76 @@ final class BytecodeChecks {
             new Analyzer<>(new BasicVerifier()).analyze(out.name,m);
             new Analyzer<>(typed).analyze(out.name,m);
         }return out;
+    }
+    /** Fast pure-byte check matching HotSpot's strict CFLH field/method name verification (including NameAndType refs). */
+    static boolean hasDottedMemberName(byte[] bytes){
+        if(bytes==null)return false;
+        try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes))){
+            if(in.readInt()!=0xCAFEBABE)return true;
+            in.readUnsignedShort(); // minor
+            in.readUnsignedShort(); // major
+            int cpCount=in.readUnsignedShort();
+            String[] utf8=new String[cpCount];
+            int[] natNameIdx=null;
+            int natCount=0;
+            for(int i=1;i<cpCount;i++){
+                int tag=in.readUnsignedByte();
+                switch(tag){
+                    case 1 -> utf8[i]=in.readUTF();
+                    case 3,4,9,10,11,17,18 -> in.readInt();
+                    case 5,6 -> { in.readLong(); i++; }
+                    case 7,8,16,19,20 -> in.readUnsignedShort();
+                    case 12 -> {
+                        int nameIdx=in.readUnsignedShort();
+                        in.readUnsignedShort(); // descriptor_index
+                        if(natNameIdx==null)natNameIdx=new int[16];
+                        else if(natCount==natNameIdx.length)natNameIdx=Arrays.copyOf(natNameIdx,natNameIdx.length*2);
+                        natNameIdx[natCount++]=nameIdx;
+                    }
+                    case 15 -> { in.readUnsignedByte(); in.readUnsignedShort(); }
+                    default -> { return !dottedNames(bytes).isEmpty(); }
+                }
+            }
+            for(int i=0;i<natCount;i++){
+                int idx=natNameIdx[i];
+                if(idx>0&&idx<cpCount&&utf8[idx]!=null&&utf8[idx].indexOf('.')>=0)return true;
+            }
+            in.readUnsignedShort(); // access_flags
+            in.readUnsignedShort(); // this_class
+            in.readUnsignedShort(); // super_class
+            int ifCount=in.readUnsignedShort();
+            skipFully(in,ifCount*2L);
+            for(int section=0;section<2;section++){ // fields, then methods
+                int memberCount=in.readUnsignedShort();
+                for(int i=0;i<memberCount;i++){
+                    in.readUnsignedShort(); // access_flags
+                    int nameIdx=in.readUnsignedShort();
+                    in.readUnsignedShort(); // descriptor_index
+                    if(nameIdx>0&&nameIdx<cpCount&&utf8[nameIdx]!=null&&utf8[nameIdx].indexOf('.')>=0)return true;
+                    int attrCount=in.readUnsignedShort();
+                    for(int j=0;j<attrCount;j++){
+                        in.readUnsignedShort(); // attribute_name_index
+                        long attrLen=in.readInt()&0xFFFFFFFFL;
+                        skipFully(in,attrLen);
+                    }
+                }
+            }
+            return false;
+        }catch(Throwable ignored){
+            return !dottedNames(bytes).isEmpty();
+        }
+    }
+    private static void skipFully(DataInputStream in,long count) throws IOException {
+        long remaining=count;
+        while(remaining>0){
+            long skipped=in.skip(remaining);
+            if(skipped<=0){
+                if(in.read()<0)throw new EOFException();
+                remaining--;
+            }else{
+                remaining-=skipped;
+            }
+        }
     }
     /** Collects obfuscated pre-existing member names containing '.' from the unmodified input class. */
     static Set<String> dottedNames(byte[] bytes){

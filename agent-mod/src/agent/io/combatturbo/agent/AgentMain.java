@@ -16,7 +16,12 @@ public final class AgentMain {
             boolean workersRequested=c.enabled(new io.combatturbo.agent.ai.ParallelAiLoopPatch());
             TurboRuntime.log(java.util.logging.Level.INFO,"Wave 4 Dual-Lane scheduler "+(workersRequested?
                 "requested; worker execution requires runtime admission and active guards":"not requested; owner-only execution"));
-            var engine=new PatchEngine(c,patches(workersRequested));
+            boolean strictCflh=CflhNameVerifierProbe.isStrict(inst);
+            System.setProperty("io.combatturbo.cflhStrictDotted",Boolean.toString(strictCflh));
+            if(strictCflh){
+                TurboRuntime.log(java.util.logging.Level.WARNING,"JVM enforces strict ClassFileLoadHook name verification (Java "+Runtime.version().feature()+"): obfuscated core classes with dotted member names will be skipped safely to prevent ClassFormatError. Use Java 17 / 21 / 23 / 24 for all 31 patches.");
+            }
+            var engine=new PatchEngine(c,patches(workersRequested),strictCflh);
             System.setProperty("io.combatturbo.enabled",Boolean.toString(c.bool("enabled",true)));
             System.setProperty("io.combatturbo.telemetry",Boolean.toString(c.bool("telemetry.enabled",false)));
             System.setProperty("io.combatturbo.ai.requested",Boolean.toString(workersRequested));

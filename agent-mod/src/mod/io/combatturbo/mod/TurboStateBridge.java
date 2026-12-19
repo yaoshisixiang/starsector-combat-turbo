@@ -83,6 +83,7 @@ final class TurboStateBridge {
         final int aiTrippedCount;
         final String aiLastTrip;
         final String snapshot;
+        final boolean cflhStrictDotted;
 
         Status(
             boolean active,
@@ -101,7 +102,8 @@ final class TurboStateBridge {
             boolean aiPaused,
             int aiTrippedCount,
             String aiLastTrip,
-            String snapshot
+            String snapshot,
+            boolean cflhStrictDotted
         ) {
             this.active = active;
             this.version = version;
@@ -120,6 +122,7 @@ final class TurboStateBridge {
             this.aiTrippedCount = aiTrippedCount;
             this.aiLastTrip = aiLastTrip;
             this.snapshot = snapshot;
+            this.cflhStrictDotted = cflhStrictDotted;
         }
     }
 
@@ -173,11 +176,13 @@ final class TurboStateBridge {
         int aiTrippedCount = parseInt(readStr("io.combatturbo.ai.trippedCount", "0"), 0);
         String aiLastTrip = readStr("io.combatturbo.ai.lastTrip", "");
         String snapshot = readStr("io.combatturbo.snapshot", "{}");
+        boolean cflhStrictDotted = readBool("io.combatturbo.cflhStrictDotted", false);
         return new Status(
             active, version, inactiveReason, configWarning,
             applied, disabled, waiting, skipped, failed,
             userConfigLoaded, userConfigPath,
-            aiRequested, aiWorkers, aiPaused, aiTrippedCount, aiLastTrip, snapshot
+            aiRequested, aiWorkers, aiPaused, aiTrippedCount, aiLastTrip, snapshot,
+            cflhStrictDotted
         );
     }
 

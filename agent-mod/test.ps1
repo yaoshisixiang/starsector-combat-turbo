@@ -129,8 +129,8 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
         RunNative $java @('-Xms256m','-Xmx256m','-Xverify:all','-cp',$waveClassPath,'io.combatturbo.agent.DamageColorBench') | ForEach-Object {Write-Host $_}
         RunNative $java @('-Xms256m','-Xmx256m','-Xverify:all','-cp',$isolatedWave,'io.combatturbo.agent.EntitiesANoBoxingTests',$core,'--bench') | ForEach-Object {Write-Host $_}
     }
-    RunNative $java @('-Xverify:all','-cp',"$t/host;$agent;$Game/starsector-core/*",'fixture.BatchBPackaged',$core,$t) | ForEach-Object {Write-Host $_}
-    RunNative $java @('-Xverify:all','-cp',"$t/host;$agent;$Game/starsector-core/*",'fixture.Wave3Packaged',"$Game/starsector-core",$t) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',"$t/host;$agent;$Game/starsector-core/*",'fixture.BatchBPackaged',$core,$t) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',"$t/host;$agent;$Game/starsector-core/*",'fixture.Wave3Packaged',"$Game/starsector-core",$t) | ForEach-Object {Write-Host $_}
     if($name -eq 'zulu17'){RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent",'io.combatturbo.agent.Wave3Bench') | ForEach-Object {Write-Host $_}}
     $gridCfg="$t/$name-grid.properties"
     [IO.File]::WriteAllText($gridCfg,"log.path=`n",[Text.UTF8Encoding]::new($false))
@@ -164,10 +164,14 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
         $fixtureJvm=if($on){@('-Dcombatturbo.testFixtures=true')}else{@()}
         RunNative $java (@('-Xverify:all')+@($fixtureJvm | Where-Object {$_})+@($arg,'-classpath',"$t/host;$mod;$Api",'fixture.Runner',$expected)) | ForEach-Object {Write-Host $_}
 
-        $msg=[IO.File]::ReadAllText($log);if(!$msg.Contains($expected) -or !$msg.Contains('Combat Turbo 0.9.3: Patch states at application load')){throw "missing state in $log"}
+        $msg=[IO.File]::ReadAllText($log);if(!$msg.Contains($expected) -or !$msg.Contains('Combat Turbo 0.9.4: Patch states at application load')){throw "missing state in $log"}
         Write-Output "PASS $name e2e $mode"
     }
     RunNative $java @('-Xverify:all','-cp',"$t/host;$mod;$Api",'fixture.NoAgent') | ForEach-Object {Write-Host $_}
+    # v0.9.4 E2E: verify runtime CFLH probe under strict vs relaxed verification and on real starfarer_obf.jar
+    RunNative $java @('-Xverify:all',$gridArg,'-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.CflhProbeTest','probe','true') | ForEach-Object {Write-Host $_}
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-XX:-BytecodeVerificationLocal',$gridArg,'-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.CflhProbeTest','probe','false') | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.CflhProbeTest','jar',$core,$expectedProfile) | ForEach-Object {Write-Host $_}
 
     $base=Join-Path $Root ('build/test-install/'+$name+'-'+[guid]::NewGuid().ToString('N'))
     Mk "$base/mods/starsector-combat-turbo/agent"
@@ -218,7 +222,7 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
 }
 $gateFailures=@()
 if($benchTargetMiss.Count){$gateFailures+=("Wave 4 AI test failed (includes 3x scheduler gate): "+($benchTargetMiss -join ", "))}
-if($admissionMissing.Count){$gateFailures+=("v0.9.3: missing offline game-profile AI admission result on "+($admissionMissing -join ", ")+". See docs/analysis/10_AI_CALLGRAPH_CONCURRENCY_AUDIT.md.")}
+if($admissionMissing.Count){$gateFailures+=("v0.9.4: missing offline game-profile AI admission result on "+($admissionMissing -join ", ")+". See docs/analysis/10_AI_CALLGRAPH_CONCURRENCY_AUDIT.md.")}
 if($waveBlocked.Count){$gateFailures+= ("Release gate blocked: raw Ship.class rejected by stock CheckClassAdapter on "+($waveBlocked -join ", ")+". See WaveTests diagnostics.")}
 if($entityBitBlocked.Count){$gateFailures+= ("Release gate blocked on "+($entityBitBlocked -join ", ")+": mixed NaN raw-bit mismatch. All remaining checks completed on both runtimes.")}
 Write-Output 'Both JVM regression suites finished.'

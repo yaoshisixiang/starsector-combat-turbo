@@ -22,6 +22,6 @@ SOFTWARE.
 
 ---
 Third-party dependency notice:
-This package embeds a relocated copy of OW2 ASM 9.7.1 under
+This package embeds a relocated copy of OW2 ASM 9.9.1 under
 `io.combatturbo.shaded.org.objectweb.asm.*`. See `THIRD-PARTY-ASM.txt` for
 its BSD 3-Clause license.

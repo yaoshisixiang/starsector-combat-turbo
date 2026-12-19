@@ -14,7 +14,10 @@ public final class Wave3Packaged {
     public static void main(String...args)throws Exception{
         var loader=ClassLoader.getSystemClassLoader();if(VersionProfile.detect(loader).isRc10())targets[2]="ai/Object";
         var stat=new Object(){ClassFileTransformer transformer;}; var inst=(Instrumentation)Proxy.newProxyInstance(loader,new Class[]{Instrumentation.class},(p,m,a)->{
-            if(!m.getName().equals("addTransformer")||!Boolean.TRUE.equals(a[1]))throw new AssertionError(m);
+            String mn=m.getName();
+            if(mn.equals("addTransformer")&&Boolean.FALSE.equals(a[1]))return null;
+            if(mn.equals("removeTransformer"))return Boolean.TRUE;
+            if(!mn.equals("addTransformer")||!Boolean.TRUE.equals(a[1]))throw new AssertionError(m);
             stat.transformer=(ClassFileTransformer)a[0];return null;
         });
         Path cfg=Path.of(args[1],"wave3-packaged.properties");Files.writeString(cfg,"log.path=\nlog.level=OFF\n");

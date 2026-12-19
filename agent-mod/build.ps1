@@ -47,7 +47,7 @@ Get-ChildItem -LiteralPath "$Root/pack" | ForEach-Object {Copy-Item -LiteralPath
 Set-TurboGameVersion "$dist/mod_info.json" $gameVersion
 Copy-Item -LiteralPath "$Root/THIRD-PARTY-ASM.txt" -Destination $dist -Force
 Copy-Item -LiteralPath "$Root/README.md" -Destination $dist -Force
-$mf="Manifest-Version: 1.0`r`nImplementation-Version: 0.9.3`r`nPremain-Class: io.combatturbo.agent.AgentMain`r`nCan-Redefine-Classes: true`r`nCan-Retransform-Classes: true`r`n`r`n"
+$mf="Manifest-Version: 1.0`r`nImplementation-Version: 0.9.4`r`nPremain-Class: io.combatturbo.agent.AgentMain`r`nCan-Redefine-Classes: true`r`nCan-Retransform-Classes: true`r`n`r`n"
 [IO.File]::WriteAllText("$w/agent.mf",$mf,[Text.UTF8Encoding]::new($false))
 RunNative "$bin/jar.exe" @('--create','--date=2020-01-01T00:00:00Z','--file',"$dist/agent/combat-turbo-agent.jar",'--manifest',"$w/agent.mf",'-C',"$w/shaded",'.')
 RunNative "$bin/jar.exe" @('--create','--date=2020-01-01T00:00:00Z','--file',"$dist/jars/combat-turbo-mod.jar",'-C',"$w/mod",'.')
@@ -60,7 +60,7 @@ foreach($jar in @("$dist/agent/combat-turbo-agent.jar","$dist/jars/combat-turbo-
     }
 }
 [IO.File]::WriteAllText($latestBuild,$w,[Text.UTF8Encoding]::new($false))
-Write-Output "BUILT $dist ($gameVersion; --release 17; relocated ASM 9.7.1)"
+Write-Output "BUILT $dist ($gameVersion; --release 17; relocated ASM 9.9.1)"
 } finally {
     $env:TMP=$savedTMP
     $env:TEMP=$savedTEMP

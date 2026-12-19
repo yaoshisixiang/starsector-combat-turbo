@@ -1,4 +1,4 @@
-ASM 9.7.1, repackaged into io.combatturbo.shaded. Source: https://asm.ow2.io/
+ASM 9.9.1, repackaged into io.combatturbo.shaded. Source: https://asm.ow2.io/
 ASM: a very small and fast Java bytecode manipulation framework
 Copyright (c) 2000-2011 INRIA, France Telecom
 All rights reserved.
