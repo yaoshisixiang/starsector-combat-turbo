@@ -18,7 +18,7 @@ public final class Wave3DistAudit {
             try(var files=Files.walk(base)){files.filter(p->p.toString().endsWith(".class")).forEach(p->production.add(base.relativize(p).toString().replace('\\','/')));}
             try(var jar=new JarFile(dist.resolve(pair.getKey()).toFile())){
                 int major=0,shaded=0,classes=0;
-                if(agent&&!"0.9.4".equals(jar.getManifest().getMainAttributes().getValue("Implementation-Version")))throw new AssertionError("manifest version");
+                if(agent&&!"0.9.5".equals(jar.getManifest().getMainAttributes().getValue("Implementation-Version")))throw new AssertionError("manifest version");
                 if(agent&&!"true".equalsIgnoreCase(jar.getManifest().getMainAttributes().getValue("Can-Retransform-Classes")))throw new AssertionError("manifest retransform capability");
                 for(var entry:Collections.list(jar.entries())){
                     String name=entry.getName();if(!name.endsWith(".class"))continue;
@@ -58,21 +58,24 @@ public final class Wave3DistAudit {
             }
         }
         String readme=Files.readString(dist.resolve("README.md")),json=Files.readString(dist.resolve("mod_info.json"));
-        if(!json.matches("(?s).*?\"version\"\\s*:\\s*\"0\\.9\\.4\".*"))throw new AssertionError("mod_info version");
+        if(!json.matches("(?s).*?\"version\"\\s*:\\s*\"0\\.9\\.5\".*"))throw new AssertionError("mod_info version");
         if(!json.matches("(?s).*?\"utility\"\\s*:\\s*\"true\".*"))throw new AssertionError("mod_info utility flag");
         String version = "(?:0\\.98a-RC8|0\\.98\\.5a-RC10)";
         if(args.length>2) version = java.util.regex.Pattern.quote(args[2]);
         if(!json.matches("(?s).*?\"gameVersion\"\\s*:\\s*\""+version+"\".*"))throw new AssertionError("mod_info gameVersion");
         if(!readme.contains("0.98a-RC8")||!readme.contains("0.98.5a-RC10")||
-           !Files.readString(dist.resolve("CHANGELOG.md")).contains("## 0.9.4"))throw new AssertionError("dual release docs");
+           !Files.readString(dist.resolve("CHANGELOG.md")).contains("## 0.9.5"))throw new AssertionError("dual release docs");
         Properties props=new Properties();try(var reader=Files.newBufferedReader(dist.resolve("config/combat_turbo.properties"))){props.load(reader);}
         Set<String> perf = Set.of("collision-grid","listener-range-fastpath","ship-advance-empty-modules-guard","repo-getlist-cache","fow-reveal-zero-alloc","fow-engine-cache","ship-advance-commands-fastpath","ai-incoming-threat-nocopy","ai-threat-eval-fastloop","fleet-manager-deployed-index","attack-ai-fastpath","tesselator-bounds-cache","damage-color-cache","entities-a-no-boxing","task-manager-readonly-view");
+        Set<String> defaultOnConfig = Set.of("wave4-ai-parallel-loop","wave4-ai-guard-profiler","wave4-ai-guard-oo0o","wave4-ai-guard-attack-flag","wave4-ai-guard-bounds","wave4-ai-guard-mutable-stat","wave4-ai-guard-stat-bonus","wave4-ai-guard-ai-flags","wave4-ai-guard-ship-target","wave4-ai-guard-custom-data","wave4-ai-guard-timeout-map","wave4-ai-guard-behavior-commit","wave4-ai-guard-dynamic-stats","fighter-ai-target-wing-fastpath","fighter-ai-returning-race-guard","fighter-ai-leader-threat-snapshot","fighter-ai-missile-squad-cache","campaign-market-fastpath","campaign-entity-scripts-empty-guard","campaign-memory-empty-guard");
         Set<String> actual = new HashSet<>();
         for (String k:props.stringPropertyNames()) if (k.startsWith("patch.")) actual.add(k.substring(6).replaceFirst("\\.enabled$",""));
-        Set<String> wave4=Set.of("wave4-ai-parallel-loop","wave4-ai-guard-profiler","wave4-ai-guard-oo0o","wave4-ai-guard-attack-flag","wave4-ai-guard-bounds","wave4-ai-guard-mutable-stat","wave4-ai-guard-stat-bonus","wave4-ai-guard-ai-flags","wave4-ai-guard-ship-target","wave4-ai-guard-custom-data","wave4-ai-guard-timeout-map","wave4-ai-guard-behavior-commit","wave4-ai-guard-dynamic-stats","mod-profiler","campaign-reach-economy-cache","campaign-market-fastpath","campaign-fleet-broadphase");
-        Set<String> expect=new HashSet<>(perf);expect.add("method-timing");expect.addAll(wave4);
-        expect.addAll(Config.WAVE5_RENDER);expect.addAll(Config.WAVE5_CAMPAIGN);
-        if(!actual.equals(expect)||!"false".equals(props.getProperty("patch.method-timing.enabled")))throw new AssertionError("unexpected switch set "+actual);
+        Set<String> expect=new HashSet<>(perf);expect.addAll(defaultOnConfig);expect.add("mod-profiler");
+        if(!actual.equals(expect)||!"false".equals(props.getProperty("patch.mod-profiler")))throw new AssertionError("unexpected switch set "+actual);
+        if(props.containsKey("telemetry.enabled")||props.containsKey("patch.method-timing.enabled")||props.containsKey("patch.method-timing"))throw new AssertionError("removed method-timing/telemetry keys still present");
+        for(String id:Config.RETIRED_EXPERIMENTAL){
+            if(props.containsKey("patch."+id)||props.containsKey("patch."+id+".enabled"))throw new AssertionError("retired config key still present: "+id);
+        }
         for(String id:perf){
             String k="patch."+id;
             if(!readme.contains(k)||!"true".equals(props.getProperty(k,props.getProperty(k+".enabled"))))throw new AssertionError(k);
@@ -80,38 +83,51 @@ public final class Wave3DistAudit {
         var registered=AgentMain.patches(true).stream()
             .filter(p->!perf.contains(p.id())&&!p.id().equals("method-timing")).toList();
         Set<String> actualWave4 = new HashSet<>();
-        Set<String> expectedRegistered=new HashSet<>(wave4);
-        expectedRegistered.addAll(Config.WAVE5_RENDER);expectedRegistered.addAll(Config.WAVE5_CAMPAIGN);
-        Set<String> defaultOnConfig = Set.of("wave4-ai-parallel-loop","wave4-ai-guard-profiler","wave4-ai-guard-oo0o","wave4-ai-guard-attack-flag","wave4-ai-guard-bounds","wave4-ai-guard-mutable-stat","wave4-ai-guard-stat-bonus","wave4-ai-guard-ai-flags","wave4-ai-guard-ship-target","wave4-ai-guard-custom-data","wave4-ai-guard-timeout-map","wave4-ai-guard-behavior-commit","wave4-ai-guard-dynamic-stats","campaign-market-fastpath","campaign-entity-scripts-empty-guard","campaign-memory-empty-guard");
-        if(perf.size()+defaultOnConfig.size()!=31)throw new AssertionError("expected 31 default-on patches");
+        Set<String> expectedRegistered=new HashSet<>(defaultOnConfig);
+        expectedRegistered.add("mod-profiler");expectedRegistered.addAll(Config.RETIRED_EXPERIMENTAL);
+        if(perf.size()+defaultOnConfig.size()!=35)throw new AssertionError("expected 35 default-on patches");
         var config = new Config(props);
         for (var patch : registered) {
             String id = patch.id();
             String key = "combatturbo.patch." + id;
             boolean render=Config.WAVE5_RENDER.contains(id), campaign5=Config.WAVE5_CAMPAIGN.contains(id);
+            boolean retired=Config.RETIRED_EXPERIMENTAL.contains(id);
             String group = "combatturbo.patch." + (render ? "wave5-render" :
-                campaign5 ? "wave5-campaign" : id.startsWith("wave4-ai-") ? "wave4-ai" : "wave4-campaign");
+                campaign5 ? "wave5-campaign" : id.startsWith("wave4-ai-") ? "wave4-ai" :
+                id.startsWith("fighter-ai-") ? "fighter-ai" : "wave4-campaign");
             String legacyKey="combatturbo.patch.wave4-campaign";
             String savedLegacy=campaign5?System.clearProperty(legacyKey):null;
             String savedKey = System.clearProperty(key), savedGroup = System.clearProperty(group);
             boolean expectedDefault = defaultOnConfig.contains(id);
             try {
                 if (!actualWave4.add(id) || config.enabled(patch) != expectedDefault ||
-                    !Boolean.toString(expectedDefault).equals(props.getProperty("patch."+id))) throw new AssertionError("Wave 4 default: "+id);
-                if((render||campaign5)&&(patch.defaultEnabled()!=expectedDefault||!readme.contains("patch."+id)))
+                    (!retired&&!Boolean.toString(expectedDefault).equals(props.getProperty("patch."+id)))) throw new AssertionError("Wave 4 default: "+id);
+                if(!retired&&(render||campaign5)&&(patch.defaultEnabled()!=expectedDefault||!readme.contains("patch."+id)))
                     throw new AssertionError("Undocumented or incorrect built-in default for Wave 5 patch: "+id);
-                if(campaign5){
-                    System.setProperty(legacyKey,"true");
-                    if(!config.enabled(patch))throw new AssertionError("legacy campaign opt-in: "+id);
-                    System.setProperty(group,"false");
-                    if(config.enabled(patch))throw new AssertionError("Wave 5 group precedence: "+id);
+                if(retired){
+                    if(System.getProperty("combatturbo.patch."+id+".enabled")!=null)throw new AssertionError("stale retired .enabled override: "+id);
+                    if(campaign5){
+                        System.setProperty(legacyKey,"true");
+                        if(config.enabled(patch))throw new AssertionError("retired legacy campaign opt-in: "+id);
+                    }
+                    System.setProperty(group,"true");
+                    if(config.enabled(patch))throw new AssertionError("retired group override: "+id);
+                    System.setProperty(key,"true");
+                    if(config.enabled(patch))throw new AssertionError("retired individual override: "+id);
+                }else {
+                    if(campaign5){
+                        System.setProperty(legacyKey,"true");
+                        if(!config.enabled(patch))throw new AssertionError("legacy campaign opt-in: "+id);
+                        System.setProperty(group,"false");
+                        if(config.enabled(patch))throw new AssertionError("Wave 5 group precedence: "+id);
+                    }
+                    System.setProperty(group, "true");
+                    if (!config.enabled(patch)) throw new AssertionError("Wave 4 group override: "+id);
+                    System.setProperty(key, "false");
+                    if (config.enabled(patch)) throw new AssertionError("Wave 4 individual precedence: "+id);
+                    System.setProperty(group, "false"); System.setProperty(key, "true");
+                    if (!config.enabled(patch)) throw new AssertionError("Wave 4 VM override: "+id);
                 }
-                System.setProperty(group, "true");
-                if (!config.enabled(patch)) throw new AssertionError("Wave 4 group override: "+id);
-                System.setProperty(key, "false");
-                if (config.enabled(patch)) throw new AssertionError("Wave 4 individual precedence: "+id);
-                System.setProperty(group, "false"); System.setProperty(key, "true");
-                if (!config.enabled(patch)) throw new AssertionError("Wave 4 VM override: "+id);
             } finally {
                 if(campaign5){
                     if(savedLegacy==null)System.clearProperty(legacyKey);else System.setProperty(legacyKey,savedLegacy);
@@ -121,6 +137,6 @@ public final class Wave3DistAudit {
             }
         }
         if (!expectedRegistered.equals(actualWave4)) throw new AssertionError("Wave 4/5 registration: "+actualWave4);
-        System.out.println("W094AUDIT versions agree (0.9.4); utility=true; LICENSE+CHANGELOG present; campaign allocation killers default on; experimental Wave 5 render defaults off; overrides verified");
+        System.out.println("W094AUDIT versions agree (0.9.5); utility=true; LICENSE+CHANGELOG present; retired config keys absent; 35 default-on verified; mod-profiler default off; experimental overrides ignored; overrides verified");
     }
 }

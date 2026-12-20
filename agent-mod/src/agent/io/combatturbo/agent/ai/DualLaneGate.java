@@ -1,13 +1,16 @@
 package io.combatturbo.agent.ai;
 
 import java.lang.reflect.*;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import io.combatturbo.agent.VersionProfile;
 import java.util.ArrayList;
 import java.util.HashMap;
 
 /** Reviewed raw fields only: no speculative game getter, listener or plugin is called.
  * Actor admission is necessary but not sufficient for whole-ship AI execution. */
-final class DualLaneGate {
+public final class DualLaneGate {
     static final String C="com.fs.starfarer.combat.", SHIP=C+"entities.Ship", BASIC=C+"ai.BasicShipAI", FIGHTER=C+"ai.FighterAI";
     private static final ClassValue<VersionProfile> PROFILES=new ClassValue<>(){
         @Override protected VersionProfile computeValue(Class<?> type){
@@ -116,16 +119,15 @@ final class DualLaneGate {
         return !name.equals(C+"ai.system."+profile(ship,"oO0o","dosuper"))||stockScript(typed(sys,name,"\u00f8\u00f4O000",API+"impl.combat.DroneStrikeStatsAIInfoProvider"),ship);
     }
     static boolean stockFlagsAI(Object ai){return exact(ai,BASIC)||exact(ai,FIGHTER)||exact(ai,C+"ai.system.drones.DroneAI");}
+    private static String bayType(Object wing){return C+"entities.ship."+profile(wing,"A.C","oOOO.C");}
     static boolean cleanCarrier(Object wing)throws ReflectiveOperationException{
         if(!exact(wing,C+"ai.M"))return false;
         Object carrier=get(wing,profile(wing,"o00000","super"));
-        if(carrier==null){
-            Object bay=get(wing,profile(wing,"class","\u00d500000"));
-            if(bay!=null){
-                String bayType=C+"entities.ship."+profile(wing,"A.C","oOOO.C");
-                if(!exact(bay,bayType))return false;
-                carrier=typed(bay,bayType,profile(wing,"O\u00f4\u00f4o00","\u00f60\u00f5o00"),SHIP);
-            }
+        Object bay=get(wing,profile(wing,"class","\u00d500000"));
+        if(bay!=null){
+            String bayType=bayType(wing);
+            if(!exact(bay,bayType))return false;
+            if(carrier==null)carrier=typed(bay,bayType,profile(wing,"O\u00f4\u00f4o00","\u00f60\u00f5o00"),SHIP);
         }
         if(carrier==null)return true;
         if(!exact(carrier,SHIP))return false;
@@ -245,14 +247,164 @@ final class DualLaneGate {
     static boolean knownList(java.util.List<?> list){
         return list.getClass()==ArrayList.class;
     }
+    /** Read the stock field rather than any shadowing Ship subclass field or virtual getter. */
+    static Object tryWing(Object ship){
+        try{
+            return typed(ship,SHIP,"wing",C+"ai.M");
+        }catch(ReflectiveOperationException|RuntimeException|LinkageError unknownShape){
+            return null;
+        }
+    }
     static Object wing(Object fighterAI,Object ship)throws ReflectiveOperationException{
         Object a=get(fighterAI,"wing"), b=get(ship,"wing");
         return a==b?a:null;
     }
     static Object leader(Object wing)throws ReflectiveOperationException{return get(wing,profile(wing,"\u00d800000","void"));}
     static boolean cleanWing(Object wing)throws ReflectiveOperationException{
+        return cleanWingShape(wing);
+    }
+    /** Exact wing shape without the old empty-returning requirement. */
+    static boolean cleanWingShape(Object wing)throws ReflectiveOperationException{
         if(!exact(wing,C+"ai.M"))return false;
         Object returning=get(wing,"\u00d3O0000");
-        return returning!=null && returning.getClass()==ArrayList.class && ((ArrayList<?>)returning).isEmpty();
+        if(returning==null||returning.getClass()!=ArrayList.class)return false;
+        ArrayList<?> members=wingMembers(wing);
+        if(members==null)return false;
+        for(Object member:members)if(!exact(member,SHIP))return false;
+        for(Object item:(ArrayList<?>)returning){
+            if(item==null)return false;
+            if(!exact(item,SHIP)){
+                Object fighter=fighterOf(item);
+                if(!exact(fighter,SHIP))return false;
+            }
+        }
+        Object rawLeader=leader(wing);
+        return rawLeader==null||exact(rawLeader,SHIP);
+    }
+    static ArrayList<?> wingMembers(Object wing)throws ReflectiveOperationException{
+        Object members=get(wing,profile(wing,"new.super","\u00f4O0000"));
+        return members!=null&&members.getClass()==ArrayList.class?(ArrayList<?>)members:null;
+    }
+    private static Object fighterOf(Object item){
+        try{
+            return get(item,"fighter");
+        }catch(NoSuchFieldException missing){
+            try{
+                return item.getClass().getMethod("getFighter").invoke(item);
+            }catch(ReflectiveOperationException|RuntimeException|LinkageError bad){
+                return null;
+            }
+        }catch(ReflectiveOperationException|RuntimeException|LinkageError bad){
+            return null;
+        }
+    }
+    /** Lane decision from the raw wing facts; anything unverified is NONE (SAFE). */
+    public static int fighterLane(boolean carrierAlive,boolean shapeOk,boolean leaderMatches,boolean rawLeaderReturning,
+            boolean isLeader,boolean inMembers,boolean returning){
+        if(!shapeOk||!carrierAlive||!leaderMatches||rawLeaderReturning)return WaveContext.NONE;
+        if(isLeader)return WaveContext.WAVE1;
+        return (returning||!inMembers)?WaveContext.NONE:WaveContext.WAVE2;
+    }
+    private static final ClassValue<MethodHandle> IS_ALIVE=new ClassValue<>(){
+        @Override protected MethodHandle computeValue(Class<?> ship){
+            try{
+                return MethodHandles.publicLookup()
+                    .findVirtual(ship,"isAlive",MethodType.methodType(boolean.class))
+                    .asType(MethodType.methodType(boolean.class,Object.class));
+            }catch(ReflectiveOperationException|RuntimeException ex){throw new IllegalStateException(ex);}
+        }
+    };
+    private static final ClassValue<MethodHandle> BAY_GET_SHIP=new ClassValue<>(){
+        @Override protected MethodHandle computeValue(Class<?> bay){
+            try{
+                return MethodHandles.publicLookup()
+                    .unreflect(bay.getMethod("getShip"))
+                    .asType(MethodType.methodType(Object.class,Object.class));
+            }catch(ReflectiveOperationException|RuntimeException ex){throw new IllegalStateException(ex);}
+        }
+    };
+    private static boolean shipAlive(Object ship){
+        if(!exact(ship,SHIP))return false;
+        try{
+            return (boolean)IS_ALIVE.get(ship.getClass()).invokeExact(ship);
+        }catch(Throwable failure){
+            return false;
+        }
+    }
+    /** Empty raw returning list; malformed shape fails closed. */
+    static boolean returningEmpty(Object wing){
+        try{
+            if(!exact(wing,C+"ai.M"))return false;
+            Object returning=get(wing,"\u00d3O0000");
+            return returning!=null&&returning.getClass()==ArrayList.class&&((ArrayList<?>)returning).isEmpty();
+        }catch(Throwable failure){
+            return false;
+        }
+    }
+    /** Pure standalone/bay carrier gate; carrierOrStandaloneOk delegates here. */
+    static boolean standaloneOk(boolean shapeOk,boolean sourceOk,boolean returningEmpty,boolean leaderAlive){
+        return shapeOk&&sourceOk&&returningEmpty&&leaderAlive;
+    }
+    static boolean carrierSourceOk(boolean bayPresent,boolean bayCarrierAlive,boolean sourceShipPresent,boolean sourceShipAlive){
+        return bayPresent?bayCarrierAlive:!sourceShipPresent;
+    }
+    /** Parallel lane carrier gate: live bay carrier, or independent fighter with empty returning and live raw leader. */
+    public static boolean carrierOrStandaloneOk(Object wing,Object rawLeader){
+        try{
+            if(!exact(wing,C+"ai.M"))return false;
+            Object bay=get(wing,profile(wing,"class","\u00d500000"));
+            if(bay!=null){
+                if(!exact(bay,bayType(wing)))return false;
+                Object carrier=BAY_GET_SHIP.get(bay.getClass()).invokeExact(bay);
+                return standaloneOk(true,carrierSourceOk(true,shipAlive(carrier),false,false),true,true);
+            }
+            Object source=get(wing,profile(wing,"o00000","super"));
+            boolean empty=returningEmpty(wing);
+            boolean leaderAlive=rawLeader!=null&&shipAlive(rawLeader);
+            return standaloneOk(true,carrierSourceOk(false,false,source!=null,false),empty,leaderAlive);
+        }catch(Throwable failure){
+            return false;
+        }
+    }
+    /** Carrier alive via launch bay getShip() and Ship.isAlive(); fail-closed. */
+    public static boolean carrierAlive(Object wing){
+        try{
+            if(!exact(wing,C+"ai.M"))return false;
+            Object bay=get(wing,profile(wing,"class","\u00d500000"));
+            if(!exact(bay,bayType(wing)))return false;
+            Object carrier=BAY_GET_SHIP.get(bay.getClass()).invokeExact(bay);
+            return shipAlive(carrier);
+        }catch(Throwable failure){
+            return false;
+        }
+    }
+    /** Identity scan of the raw returning list; malformed data stays SAFE (true). */
+    public static boolean isReturning(Object wing,Object ship){
+        try{
+            if(!exact(wing,C+"ai.M"))return true;
+            Object returning=get(wing,"\u00d3O0000");
+            if(returning==null||returning.getClass()!=ArrayList.class)return true;
+            for(Object item:(ArrayList<?>)returning){
+                if(item==null)return true;
+                if(item==ship)return true;
+                if(fighterOf(item)==ship)return true;
+            }
+        }catch(Throwable failure){
+            return true;
+        }
+        return false;
+    }
+    /** Identity scan of the raw members list; malformed data returns false. */
+    public static boolean inMembers(Object wing,Object ship){
+        if(ship==null)return false;
+        try{
+            if(!exact(wing,C+"ai.M"))return false;
+            Object members=get(wing,profile(wing,"new.super","\u00f4O0000"));
+            if(members==null||members.getClass()!=ArrayList.class)return false;
+            for(Object member:(ArrayList<?>)members)if(member==ship)return true;
+        }catch(Throwable failure){
+            return false;
+        }
+        return false;
     }
 }

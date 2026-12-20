@@ -1,6 +1,9 @@
 package io.combatturbo.agent.ai;
 
 import io.combatturbo.agent.TurboRuntime;
+import io.combatturbo.agent.FighterAiReturningRaceGuardPatch;
+import io.combatturbo.agent.FighterMissileSquadCachePatch;
+import io.combatturbo.agent.FighterTargetLookup;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.Arrays;
@@ -24,12 +27,19 @@ public final class ParallelAiRuntime {
         private final IntConsumer work=this::work;
         private Advance callback;
         private int[] wave;
+        private int waveLane;
         private int size,na,nb,nc;
         private boolean active,running,tripped,closed,forceSerial;
+        private boolean productionAdmitted,testWorkerAdmission;
         public Batch(int workers) {
             if(workers<1||workers>32)throw new IllegalArgumentException("workers");
             this.workers=workers;
         }
+        /** Test-only admission for direct Batch fixtures; production creation stays gated by Wave4Ai.certified. */
+        void allowWorkersForTests(){testWorkerAdmission=true;}
+        /** Called only by ParallelAiRuntime.begin after Wave4Ai.certified(engine) returned true. */
+        void admitCertifiedWorkers(){productionAdmitted=true;}
+        void revokeWorkerAdmission(){productionAdmitted=false;}
         private void checkOwner(){
             if(owner!=Thread.currentThread()||running||closed)throw new IllegalStateException("AI batch scope");
         }
@@ -51,10 +61,11 @@ public final class ParallelAiRuntime {
         private void work(int ordinal){
             if(fault.get()!=null)return;
             int i=wave[ordinal];
+            WaveContext.enter(waveLane);
             SharedStateRuntime.setCurrentOwner(ownShips[i],ownFlags[i]);
             try { callback.advance(actors[i],amounts[i]); }
             catch(Throwable ex) { fault.compareAndSet(null,ex); }
-            finally { SharedStateRuntime.clearCurrentOwner(); actors[i]=null; ownShips[i]=null; ownFlags[i]=null; }
+            finally { SharedStateRuntime.clearCurrentOwner(); WaveContext.clear(); actors[i]=null; ownShips[i]=null; ownFlags[i]=null; }
         }
         public boolean finish(Advance invoke) throws Throwable { return finish(invoke,null,null); }
         boolean finish(Advance invoke,Runnable publish,Runnable unpublish) throws Throwable {
@@ -62,30 +73,44 @@ public final class ParallelAiRuntime {
             if(!active||invoke==null)throw new IllegalStateException("AI batch not staged");
             running=true;callback=invoke;
             try {
-                if(tripped||forceSerial||na+nb<MIN_FAST){
-                    for(int i=0;i<size;i++)invoke.advance(actors[i],amounts[i]);
-                    return !tripped;
+                if(tripped||forceSerial||na+nb<MIN_FAST||!(testWorkerAdmission||productionAdmitted)){
+                    try {
+                        for(int i=0;i<size;i++)invoke.advance(actors[i],amounts[i]);
+                        return !tripped;
+                    } finally {
+                        clearAux();
+                    }
                 }
                 try {
                     if(pool==null)pool=new CombatWorkerPool(workers);
                 } catch(RuntimeException|LinkageError unavailable) {
-                    trip(unavailable);
-                    for(int i=0;i<size;i++)invoke.advance(actors[i],amounts[i]);
-                    return false;
+                    try {
+                        trip(unavailable);
+                        for(int i=0;i<size;i++)invoke.advance(actors[i],amounts[i]);
+                        return false;
+                    } finally {
+                        clearAux();
+                    }
                 }
                 try {
                     if(publish!=null)publish.run();
                     SharedStateRuntime.beginWave();
+                    waveLane=WAVE1;
                     wave=a;if(!pool.run(na,work))throw new IllegalStateException("AI wave 1 pool unavailable");
                     if(fault.get()==null){
                         SharedStateRuntime.beginWave();
+                        waveLane=WAVE2;
                         wave=b;if(!pool.run(nb,work))throw new IllegalStateException("AI wave 2 pool unavailable");
                     }
                 } catch(RuntimeException|LinkageError unavailable) {
                     fault.compareAndSet(null,unavailable);
                 } finally {
-                    SharedStateRuntime.endWave();
-                    if(unpublish!=null)unpublish.run();
+                    try {
+                        SharedStateRuntime.endWave();
+                        if(unpublish!=null)unpublish.run();
+                    } finally {
+                        clearAux();
+                    }
                 }
                 Throwable ex=fault.getAndSet(null);
                 if(ex!=null){trip(ex);pool.close();pool=null;}
@@ -95,7 +120,7 @@ public final class ParallelAiRuntime {
                 else for(int k=0;k<nc;k++){int i=c[k];invoke.advance(actors[i],amounts[i]);}
                 return ex==null;
             } finally {
-                callback=null;wave=null;running=false;clear();
+                callback=null;wave=null;waveLane=0;running=false;productionAdmitted=false;clear();
             }
         }
         private void trip(Throwable ex){tripped=true;logFailure(ex);}
@@ -108,6 +133,11 @@ public final class ParallelAiRuntime {
         @Override public void close(){
             checkOwner();clear();closed=true;if(pool!=null)pool.close();
         }
+    }
+    private static void clearAux(){
+        ThreatShipSnapshot.unpublish();
+        MissileCandidateRegistry.unpublish();
+        FighterTargetLookup.clearLastCache();
     }
     static void logFailure(Throwable ex){
         int n=TRIPPED_COUNT.incrementAndGet();
@@ -139,7 +169,9 @@ public final class ParallelAiRuntime {
             if(MEASURE){
                 Runtime.getRuntime().addShutdownHook(new Thread(() -> TurboRuntime.log(Level.INFO,
                     "AI parallel telemetry: frames="+FRAMES.sum()+" fast="+FAST_ITEMS.sum()+" safe="+SAFE_ITEMS.sum()
-                    +" basicWorkerHits="+BASIC.sum()+" fighterWorkerHits="+FIGHTER.sum()), "combat-turbo-ai-telemetry"));
+                    +" basicWorkerHits="+BASIC.sum()+" fighterWorkerHits="+FIGHTER.sum()
+                    +" fighterTargetLookup={"+FighterTargetLookup.statsLine()+"}"
+                    +" missileCandidateCache={"+MissileCandidateRuntime.statsLine()+"}"), "combat-turbo-ai-telemetry"));
             }
         }
     }
@@ -174,15 +206,34 @@ public final class ParallelAiRuntime {
         if(mh==null)return null;
         try{return mh.invokeExact(ai);}catch(Throwable ignored){return null;}
     }
+    static final class WingVerdict {
+        final Object rawLeader;
+        final boolean shapeOk,carrierOk,leaderMatches,rawLeaderReturning,returningEmpty;
+        WingVerdict(Object rawLeader,boolean shapeOk,boolean carrierOk,boolean leaderMatches,boolean rawLeaderReturning,boolean returningEmpty){
+            this.rawLeader=rawLeader;this.shapeOk=shapeOk;this.carrierOk=carrierOk;this.leaderMatches=leaderMatches;
+            this.rawLeaderReturning=rawLeaderReturning;this.returningEmpty=returningEmpty;
+        }
+    }
+    private static final WingVerdict BAD_WING=new WingVerdict(null,false,false,false,false,false);
     private static final class Live {
         java.lang.ref.WeakReference<Object> battle;
         final Batch batch=new Batch(CombatWorkerPool.configuredWorkers());
         final java.util.IdentityHashMap<Object,Object> fastAI=new java.util.IdentityHashMap<>();
         final java.util.IdentityHashMap<Object,Integer> lanes=new java.util.IdentityHashMap<>();
         final java.util.IdentityHashMap<Object,Boolean> badWings=new java.util.IdentityHashMap<>(), seen=new java.util.IdentityHashMap<>();
+        final java.util.IdentityHashMap<Object,WingVerdict> wingVerdicts=new java.util.IdentityHashMap<>();
         final DualLaneGate.ForeignFlags foreign=new DualLaneGate.ForeignFlags();
         Object[] entities=new Object[64];
         java.lang.invoke.MethodHandle handle;
+        ClassLoader threatLoader;
+        final Runnable publish=this::publish;
+        void publish(){
+            if(threatLoader!=null){
+                ThreatShipSnapshot.nextEpoch();
+                ThreatShipSnapshot.publish(threatLoader);
+            }
+            io.combatturbo.agent.FastGridState.publishReadOnlyAiPhase();
+        }
         int depth,count;
         boolean staged;
         final Advance invoke=this::advance;
@@ -199,17 +250,57 @@ public final class ParallelAiRuntime {
             finally{SharedStateRuntime.exitParallelCall();}
         }
         void clear(){
-            staged=false;foreign.clear();fastAI.clear();lanes.clear();badWings.clear();seen.clear();
-            Arrays.fill(entities,0,count,null);count=0;handle=null;batch.clear();
+            staged=false;foreign.clear();fastAI.clear();lanes.clear();badWings.clear();wingVerdicts.clear();seen.clear();
+            Arrays.fill(entities,0,count,null);count=0;handle=null;threatLoader=null;batch.clear();
+            batch.revokeWorkerAdmission();
+            clearAux();
+        }
+        WingVerdict wingVerdict(Object wing){
+            WingVerdict cached=wingVerdicts.get(wing);
+            if(cached!=null)return cached;
+            WingVerdict verdict;
+            try{
+                Object rawLeader=DualLaneGate.leader(wing);
+                Object leaderAI=rawLeader==null?null:fastAI.get(rawLeader);
+                boolean shapeOk=DualLaneGate.cleanWingShape(wing);
+                if(shapeOk){
+                    for(Object member:DualLaneGate.wingMembers(wing)){
+                        boolean stagedMember=seen.containsKey(member);
+                        Object ai=stagedMember?fastAI.get(member):DualLaneGate.get(member,"ai");
+                        boolean memberOk=stagedMember
+                            ? DualLaneGate.exact(ai,DualLaneGate.FIGHTER)&&DualLaneGate.wing(ai,member)==wing
+                            : DualLaneGate.get(member,"wing")==wing&&(ai==null||
+                                (DualLaneGate.exact(ai,DualLaneGate.FIGHTER)&&DualLaneGate.get(ai,"ship")==member
+                                    &&DualLaneGate.wing(ai,member)==wing));
+                        if(!memberOk){shapeOk=false;break;}
+                    }
+                }
+                boolean carrierOk=DualLaneGate.carrierOrStandaloneOk(wing,rawLeader);
+                boolean leaderMatches=rawLeader!=null&&DualLaneGate.exact(leaderAI,DualLaneGate.FIGHTER)
+                    &&DualLaneGate.wing(leaderAI,rawLeader)==wing;
+                boolean rawLeaderReturning=DualLaneGate.isReturning(wing,rawLeader);
+                boolean returningEmpty=DualLaneGate.returningEmpty(wing);
+                verdict=new WingVerdict(rawLeader,shapeOk,carrierOk,leaderMatches,rawLeaderReturning,returningEmpty);
+            }catch(ReflectiveOperationException|RuntimeException|LinkageError unknownWing){
+                verdict=BAD_WING;
+            }
+            wingVerdicts.put(wing,verdict);
+            return verdict;
         }
         boolean prepare(Object engine,Object grid,Object input,Object player,Object shuttle)throws ReflectiveOperationException {
             if(grid==null||DualLaneGate.paused(engine)||!(input instanceof java.util.List<?> list)||!DualLaneGate.knownList(list))return false;
+            ClassLoader engineLoader=engine.getClass().getClassLoader();
+            boolean returningGuardApplied=FighterAiReturningRaceGuardPatch.isApplied(engineLoader);
             int n=list.size();
             if(entities.length<n)entities=new Object[n];
             count=n;
             for(int i=0;i<count;i++){
                 Object e=entities[i]=list.get(i);
                 if(e==null||seen.put(e,Boolean.TRUE)!=null)return false;
+                if(!DualLaneGate.exact(e,DualLaneGate.SHIP)&&DualLaneGate.subclassShip(e)){
+                    Object wing=DualLaneGate.tryWing(e);
+                    if(wing!=null)badWings.put(wing,Boolean.TRUE);
+                }
                 try{foreign.observe(e);}catch(ReflectiveOperationException|RuntimeException|LinkageError unknownShape){foreign.unknown=true;}
             }
             for(int i=0;i<count;i++){
@@ -222,7 +313,7 @@ public final class ParallelAiRuntime {
                 try{
                     wing=DualLaneGate.get(e,"wing");
                     Object ai=DualLaneGate.get(e,"ai");
-                    if(DualLaneGate.vanillaTime(e)&&DualLaneGate.actor(e,ai,player,shuttle)&&foreign.permits(e,ai)){
+                    if((wing==null||DualLaneGate.exact(ai,DualLaneGate.FIGHTER))&&DualLaneGate.vanillaTime(e)&&DualLaneGate.actor(e,ai,player,shuttle)&&foreign.permits(e,ai)){
                         fastAI.put(e,ai);continue;
                     }
                 }catch(ReflectiveOperationException|RuntimeException|LinkageError unknownShape){
@@ -238,28 +329,47 @@ public final class ParallelAiRuntime {
                     if(wing==null)lanes.put(e,WAVE1);
                     continue;
                 }
-                if(wing==null||badWings.containsKey(wing)||!DualLaneGate.cleanWing(wing))continue;
-                Object leader=DualLaneGate.leader(wing);
-                Object leaderAI=fastAI.get(leader);
-                if(!DualLaneGate.exact(leaderAI,DualLaneGate.FIGHTER)||DualLaneGate.wing(leaderAI,leader)!=wing)continue;
-                lanes.put(e,leader==e?WAVE1:WAVE2);
+                if(wing==null||badWings.containsKey(wing))continue;
+                WingVerdict v=wingVerdict(wing);
+                int lane=WaveContext.NONE;
+                try{
+                    boolean returning=DualLaneGate.isReturning(wing,e);
+                    if(returningGuardApplied||v.returningEmpty){
+                        lane=DualLaneGate.fighterLane(v.carrierOk,v.shapeOk,v.leaderMatches,v.rawLeaderReturning,
+                            e==v.rawLeader,DualLaneGate.inMembers(wing,e),returning);
+                    }
+                }catch(RuntimeException|LinkageError unknownWing){
+                    lane=WaveContext.NONE;
+                }
+                if(lane!=WaveContext.NONE)lanes.put(e,lane);
             }
             if(lanes.size()<MIN_FAST||!SharedStatePatches.prewarm(engine,entities,count))return false;
             for(int i=0;i<count;i++)DualLaneGate.prewarmNonAiFlags(entities[i]);
             handle=ADVANCE.get(engine.getClass());
             batch.begin();
+            threatLoader=ThreatShipSnapshot.isEnabled(engineLoader)?engineLoader:null;
+            if(FighterMissileSquadCachePatch.isApplied(engineLoader))MissileCandidateRegistry.beginBatch();
             return true;
         }
     }
     public static void begin(Object engine,Object grid,Object input,Object player,Object shuttle) {
         Live s=LIVE.get();
         if(s!=null&&s.depth>0){s.depth++;return;}
-        if(engine==null||!Wave4Ai.certified(engine))return;
+        boolean certified=false;
+        if(engine!=null){
+            try{certified=Wave4Ai.certified(engine);}
+            catch(Throwable failure){certified=false;}
+        }
+        if(!certified){
+            if(s!=null)s.batch.revokeWorkerAdmission();
+            return;
+        }
         if(s==null||s.battle.get()!=engine){
             if(s!=null)s.batch.close();
             s=new Live();s.battle=new java.lang.ref.WeakReference<>(engine);LIVE.set(s);
         }
         s.depth=1;
+        s.batch.admitCertifiedWorkers();
         if(s.batch.tripped())return;
         if(livePaused)return;
         try {s.staged=s.prepare(engine,grid,input,player,shuttle);}
@@ -281,7 +391,7 @@ public final class ParallelAiRuntime {
         if(s.staged){
             if(MEASURE){Hits.FRAMES.increment();Hits.FAST_ITEMS.add(s.batch.na+s.batch.nb);Hits.SAFE_ITEMS.add(s.batch.nc);}
             s.batch.finish(s.invoke,
-                io.combatturbo.agent.FastGridState::publishReadOnlyAiPhase,
+                s.publish,
                 io.combatturbo.agent.FastGridState::endReadOnlyAiPhase);
         }
         s.clear();s.depth=0;

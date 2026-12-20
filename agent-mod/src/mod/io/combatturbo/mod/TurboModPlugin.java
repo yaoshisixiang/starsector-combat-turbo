@@ -8,7 +8,14 @@ public final class TurboModPlugin extends BaseModPlugin {
         Logger log=Logger.getLogger("starsector_combat_turbo");
         try{
             if(!Boolean.getBoolean("io.combatturbo.active")){
-                String msg="Combat Turbo agent inactive: "+System.getProperty("io.combatturbo.inactiveReason","not loaded by launcher")+". From the installed mod folder run install.bat --dry-run or ./install.sh --dry-run, then --install and restart. Continuing without patches.";
+                String reason=System.getProperty("io.combatturbo.inactiveReason","not loaded by launcher");
+                String lower=reason.toLowerCase(java.util.Locale.ROOT);
+                String msg;
+                if(reason.startsWith("CONFLICT_") || lower.startsWith("duplicate")){
+                    msg="Combat Turbo disabled by a startup conflict: "+reason+". No patches were applied. Remove or fix the conflicting agent/launcher (StarCore/Galaxy Kernel, SSOptimizer or a duplicate Combat Turbo agent), then restart Starsector.";
+                }else{
+                    msg="Combat Turbo agent inactive: "+reason+". From the installed mod folder run install.bat --dry-run or ./install.sh --dry-run, then --install and restart. Continuing without patches.";
+                }
                 log.warning(msg);
                 try{Global.getLogger(TurboModPlugin.class).warn(msg);}catch(RuntimeException|LinkageError ignored){}
                 return;
@@ -18,6 +25,10 @@ public final class TurboModPlugin extends BaseModPlugin {
             String s="Combat Turbo"+(version.isEmpty()?"":" "+version)+": Patch states at application load: "+snapshot;
             log.info(s);
             try{Global.getLogger(TurboModPlugin.class).info(s);}catch(RuntimeException|LinkageError ignored){}
+            String summary=System.getProperty("io.combatturbo.patchSummary",
+                "Patch summary: applied=0 disabled=0 skipped_structural=0 failed_verify=0 required_ok=0/16");
+            log.info(summary);
+            try{Global.getLogger(TurboModPlugin.class).info(summary);}catch(RuntimeException|LinkageError ignored){}
         } catch(RuntimeException|LinkageError e){
             String msg="Agent status unavailable; continuing: "+e;
             log.warning(msg);

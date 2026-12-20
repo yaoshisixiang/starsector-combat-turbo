@@ -40,7 +40,7 @@ public final class BatchBPackaged {
                     if(mask==0)cfg.append(k+"=false\n");
                     else if(mask!=15){cfg.append(k+"=true\n");if((mask&(1<<i))==0)System.setProperty("combatturbo."+k,"false");}
                 }
-                Files.writeString(config,cfg);capture.transformer=null;AgentMain.premain(config.toString(),inst);check(capture.transformer!=null,"no transformer");
+                Files.writeString(config,cfg);capture.transformer=null;io.combatturbo.agent.TestSupport.resetForTests();AgentMain.premain(config.toString(),inst);check(capture.transformer!=null,"no transformer");
                 for(int i=0;i<ids.length;i++)for(var shortName:groups[i]){
                     var target="com/fs/starfarer/"+shortName;byte[] raw;
                     try(var in=jar.getInputStream(jar.getJarEntry(target+".class"))){raw=in.readAllBytes();}

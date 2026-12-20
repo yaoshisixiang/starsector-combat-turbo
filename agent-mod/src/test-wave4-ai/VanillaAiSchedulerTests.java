@@ -15,6 +15,7 @@ final class VanillaAiSchedulerTests {
     static double run() throws Throwable {
         var owner=Thread.currentThread();
         try(var batch=new Batch(6)){
+            batch.allowWorkersForTests(); // v0.9.5 fail-closed: direct Batch fixtures must opt in to worker dispatch
             var active=new CountDownLatch(1);
             var reached=new AtomicIntegerArray(33);
             var ordinal=new ArrayList<Integer>();
@@ -79,6 +80,7 @@ final class VanillaAiSchedulerTests {
 
         var fixture=new VanillaAiBenchmark();
         try(var batch=new Batch(6)){
+            batch.allowWorkersForTests();
             Advance think=(o,dt)->fixture.think((Integer)o);
             Integer[] actors=new Integer[VanillaAiBenchmark.COUNT];
             for(int i=0;i<actors.length;i++)actors[i]=i;
@@ -114,6 +116,5 @@ final class VanillaAiSchedulerTests {
         batch.clear();
     }
 }
-
 
 

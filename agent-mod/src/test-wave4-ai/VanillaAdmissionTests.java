@@ -52,6 +52,7 @@ final class VanillaAdmissionTests {
         target[0]=1;
         var readerRan=new CountDownLatch(1);
         try(var batch=new Batch(2)){
+            batch.allowWorkersForTests(); // v0.9.5 fail-closed: direct Batch fixtures must opt in to worker dispatch
             batch.begin();
             for(int i=0;i<8;i++)batch.add(WAVE1,i,1f);
             check(batch.finish((item,dt)->{

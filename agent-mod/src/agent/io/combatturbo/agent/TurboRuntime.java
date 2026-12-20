@@ -17,6 +17,11 @@ public final class TurboRuntime {
     private static boolean handlerInstalled;
     private static Path file;
     private static Level level=Level.INFO;
+    public static final List<String> WAVE4_REQUIRED_IDS=List.of(
+        "wave4-ai-guard-profiler","wave4-ai-guard-oo0o","wave4-ai-guard-attack-flag","wave4-ai-guard-bounds",
+        "wave4-ai-guard-mutable-stat","wave4-ai-guard-stat-bonus","collision-grid","fleet-manager-deployed-index",
+        "repo-getlist-cache","wave4-ai-guard-ai-flags","wave4-ai-guard-ship-target","wave4-ai-guard-custom-data",
+        "wave4-ai-guard-timeout-map","wave4-ai-guard-dynamic-stats","wave4-ai-guard-behavior-commit","wave4-ai-parallel-loop");
     private TurboRuntime(){}
     static synchronized void configure(Path f,String l,boolean telemetry){
         file=f;timing=telemetry;
@@ -51,7 +56,7 @@ public final class TurboRuntime {
                         log(Level.INFO,diag);
                         return;
                     }
-                    if(msg.startsWith("Combat Turbo"))log(r.getLevel(),msg);
+                    if(msg.startsWith("Combat Turbo")||msg.startsWith("Patch summary:"))log(r.getLevel(),msg);
                 }
                 @Override public void flush(){}
                 @Override public void close(){}
@@ -63,8 +68,27 @@ public final class TurboRuntime {
     public static long samples(){return samples.sum();}
     public static long totalNanos(){return nanos.sum();}
     public static Entry entry(String id){return status.get(id);}
+    /** Number of patch ids currently in the given state (aggregate across targets). */
+    public static synchronized int count(State state){int n=0;for(Entry e:status.values())if(e.state()==state)n++;return n;}
+    public static synchronized int wave4RequiredOk(){
+        int ok=0;
+        for(String id:WAVE4_REQUIRED_IDS){
+            Entry e=status.get(id);
+            if(e!=null&&e.state()==State.APPLIED)ok++;
+        }
+        return ok;
+    }
+    public static synchronized String patchSummary(){
+        return "Patch summary: applied="+count(State.APPLIED)+" disabled="+count(State.DISABLED)
+            +" skipped_structural="+count(State.SKIPPED_STRUCTURAL)+" failed_verify="+count(State.FAILED_VERIFY)
+            +" required_ok="+wave4RequiredOk()+"/"+WAVE4_REQUIRED_IDS.size();
+    }
     private static final Map<String,Map<String,Entry>> outcomes=new TreeMap<>();
     public static synchronized String snapshot(){return new TreeMap<>(status)+" targets="+outcomes;}
+    static synchronized void resetForTests(){
+        status.clear();outcomes.clear();
+        for(String key:List.of("counts","snapshot","patchSummary"))System.clearProperty("io.combatturbo."+key);
+    }
     static synchronized void report(String id, State state,String why,String target,long duration){
         Entry e=new Entry(state,why,target,duration);
         if(target.isEmpty()){outcomes.remove(id);status.put(id,e);}
@@ -86,11 +110,20 @@ public final class TurboRuntime {
         }
         System.setProperty("io.combatturbo.counts","applied="+a+",disabled="+d+",waiting="+w+",skipped="+sk+",failed="+fa);
         System.setProperty("io.combatturbo.snapshot",snapshot());
+        System.setProperty("io.combatturbo.patchSummary",patchSummary());
         log(state==State.SKIPPED_STRUCTURAL||state==State.FAILED_VERIFY?Level.WARNING:Level.INFO,id+" "+e);
     }
     public static synchronized void log(Level severity,String msg){
-        if(severity.intValue()<level.intValue())return;
-        String line=Instant.now()+" [combat-turbo] "+severity+" "+msg;
+        boolean machine=msg.startsWith("Patch summary:")||msg.startsWith("Wave 4 Dual-Lane scheduler:")||msg.startsWith("CflhNameVerifierProbe:");
+        if(!machine&&severity.intValue()<level.intValue())return;
+        // Startup summary is a single machine-readable line expected to start at column 0.
+        String line=msg.startsWith("Startup summary:")?msg:Instant.now()+" [combat-turbo] "+(machine?"":severity+" ")+msg;
+        try{if(file!=null){Path p=file.getParent();if(p!=null)Files.createDirectories(p);Files.writeString(file,line+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);return;}}
+        catch(Exception ignored){} System.err.println(line);
+    }
+    /** Writes a probe line regardless of log.level; file if configured/writable, otherwise stderr. */
+    static synchronized void logAlways(String msg){
+        String line=Instant.now()+" [combat-turbo] INFO "+msg;
         try{if(file!=null){Path p=file.getParent();if(p!=null)Files.createDirectories(p);Files.writeString(file,line+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);return;}}
         catch(Exception ignored){} System.err.println(line);
     }

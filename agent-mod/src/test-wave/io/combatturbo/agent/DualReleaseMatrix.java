@@ -38,6 +38,12 @@ wave4-ai-guard-custom-data com/fs/starfarer/combat/CombatEngine com/fs/starfarer
 wave4-ai-guard-behavior-commit com/fs/starfarer/combat/ai/N com/fs/starfarer/combat/ai/L
 wave4-ai-guard-timeout-map com/fs/starfarer/api/util/TimeoutTrackerMap com/fs/starfarer/api/util/TimeoutTrackerMap
 wave4-ai-guard-dynamic-stats com/fs/starfarer/util/DynamicStats com/fs/starfarer/util/DynamicStats
+fighter-ai-target-wing-fastpath com/fs/starfarer/combat/ai/FighterAI com/fs/starfarer/combat/ai/FighterAI
+fighter-ai-target-wing-fastpath com/fs/starfarer/combat/ai/M com/fs/starfarer/combat/ai/M
+fighter-ai-returning-race-guard com/fs/starfarer/combat/ai/FighterAI com/fs/starfarer/combat/ai/FighterAI
+fighter-ai-leader-threat-snapshot com/fs/starfarer/combat/ai/D com/fs/starfarer/combat/ai/D
+fighter-ai-leader-threat-snapshot com/fs/starfarer/combat/ai/ooOO com/fs/starfarer/combat/ai/Object
+fighter-ai-missile-squad-cache com/fs/starfarer/combat/ai/FighterAI com/fs/starfarer/combat/ai/FighterAI
 campaign-market-fastpath com/fs/starfarer/api/combat/MutableStat com/fs/starfarer/api/combat/MutableStat
 campaign-market-fastpath com/fs/starfarer/campaign/econ/Market com/fs/starfarer/campaign/econ/Market
 campaign-entity-scripts-empty-guard com/fs/starfarer/campaign/BaseCampaignEntity com/fs/starfarer/campaign/BaseCampaignEntity
@@ -81,7 +87,7 @@ com/fs/starfarer/combat/ai/system/oOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO
     gateEvidence(loader,v);
     var expected=new TreeMap<String,Set<String>>();var ids=new TreeSet<String>();
     for(String line:TARGETS.split("\\R")){String[] f=line.split(" ");ids.add(f[0]);expected.computeIfAbsent(f[v.isRc10()?2:1],k->new TreeSet<>()).add(f[0]);}
-    need(ids.size()==31,"oracle ids "+ids.size());
+    need(ids.size()==35,"oracle ids "+ids.size());
     var config=Config.load(Path.of(args[0]));var all=AgentMain.patches(true);var on=new TreeSet<String>();
     for(var p:all)if(config.enabled(p))on.add(p.id());
     need(on.equals(ids),"release defaults mismatch "+on);

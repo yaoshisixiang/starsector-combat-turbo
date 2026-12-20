@@ -91,14 +91,45 @@ final class BytecodeChecks {
             }
         }
     }
-    /** Collects obfuscated pre-existing member names containing '.' from the unmodified input class. */
+    /** Collects dotted member/handle/invokedynamic/annotation names visible in class bytes. */
     static Set<String> dottedNames(byte[] bytes){
         if(bytes==null)return Set.of();
         Set<String> found=new HashSet<>();
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9){
             void note(String s){if(s!=null&&s.indexOf('.')>=0)found.add(s);}
             void noteHandle(Handle h){if(h!=null)note(h.getName());}
-            @Override public FieldVisitor visitField(int a,String n,String d,String s,Object v){note(n);return null;}
+            void noteValue(Object v){
+                if(v instanceof Type t){note(t.getInternalName());note(t.getDescriptor());}
+                else if(v instanceof Handle h)noteHandle(h);
+            }
+            AnnotationVisitor annotation(AnnotationVisitor av){
+                if(av==null)av=new AnnotationVisitor(Opcodes.ASM9){};
+                return new AnnotationVisitor(Opcodes.ASM9,av){
+                    @Override public void visit(String n,Object v){note(n);noteValue(v);super.visit(n,v);}
+                    @Override public void visitEnum(String n,String d,String v){note(n);note(d);note(v);super.visitEnum(n,d,v);}
+                    @Override public AnnotationVisitor visitAnnotation(String n,String d){note(n);note(d);return annotation(super.visitAnnotation(n,d));}
+                    @Override public AnnotationVisitor visitArray(String n){note(n);return annotation(super.visitArray(n));}
+                };
+            }
+            @Override public AnnotationVisitor visitAnnotation(String d,boolean v){note(d);return annotation(super.visitAnnotation(d,v));}
+            @Override public AnnotationVisitor visitTypeAnnotation(int r,TypePath p,String d,boolean v){note(d);return annotation(super.visitTypeAnnotation(r,p,d,v));}
+            @Override public void visitOuterClass(String o,String n,String d){note(n);}
+            @Override public FieldVisitor visitField(int a,String n,String d,String s,Object v){
+                note(n);
+                return new FieldVisitor(Opcodes.ASM9,super.visitField(a,n,d,s,v)){
+                    @Override public AnnotationVisitor visitAnnotation(String fd,boolean vis){note(fd);return annotation(super.visitAnnotation(fd,vis));}
+                    @Override public AnnotationVisitor visitTypeAnnotation(int r,TypePath p,String fd,boolean vis){note(fd);return annotation(super.visitTypeAnnotation(r,p,fd,vis));}
+                };
+            }
+            @Override public RecordComponentVisitor visitRecordComponent(String n,String d,String s){
+                note(n);
+                RecordComponentVisitor rv=super.visitRecordComponent(n,d,s);
+                if(rv==null)rv=new RecordComponentVisitor(Opcodes.ASM9){};
+                return new RecordComponentVisitor(Opcodes.ASM9,rv){
+                    @Override public AnnotationVisitor visitAnnotation(String fd,boolean vis){note(fd);return annotation(super.visitAnnotation(fd,vis));}
+                    @Override public AnnotationVisitor visitTypeAnnotation(int r,TypePath p,String fd,boolean vis){note(fd);return annotation(super.visitTypeAnnotation(r,p,fd,vis));}
+                };
+            }
             @Override public MethodVisitor visitMethod(int a,String n,String d,String s,String[] e){
                 note(n);
                 return new MethodVisitor(Opcodes.ASM9){
@@ -111,6 +142,13 @@ final class BytecodeChecks {
                     @Override public void visitLdcInsn(Object v){if(v instanceof Handle h)noteHandle(h);}
                     @Override public void visitLocalVariable(String vn,String vd,String vs,Label st,Label en,int i){note(vn);}
                     @Override public void visitParameter(String pn,int pa){note(pn);}
+                    @Override public AnnotationVisitor visitAnnotation(String d,boolean v){note(d);return annotation(super.visitAnnotation(d,v));}
+                    @Override public AnnotationVisitor visitTypeAnnotation(int r,TypePath p,String d,boolean v){note(d);return annotation(super.visitTypeAnnotation(r,p,d,v));}
+                    @Override public AnnotationVisitor visitParameterAnnotation(int p,String d,boolean v){note(d);return annotation(super.visitParameterAnnotation(p,d,v));}
+                    @Override public AnnotationVisitor visitAnnotationDefault(){return annotation(super.visitAnnotationDefault());}
+                    @Override public AnnotationVisitor visitInsnAnnotation(int r,TypePath p,String d,boolean v){note(d);return annotation(super.visitInsnAnnotation(r,p,d,v));}
+                    @Override public AnnotationVisitor visitTryCatchAnnotation(int r,TypePath p,String d,boolean v){note(d);return annotation(super.visitTryCatchAnnotation(r,p,d,v));}
+                    @Override public AnnotationVisitor visitLocalVariableAnnotation(int r,TypePath p,Label[] st,Label[] en,int[] ix,String d,boolean v){note(d);return annotation(super.visitLocalVariableAnnotation(r,p,st,en,ix,d,v));}
                 };
             }
         },0);

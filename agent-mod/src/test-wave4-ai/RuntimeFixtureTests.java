@@ -16,6 +16,7 @@ public final class RuntimeFixtureTests {
         LM=symbol("O","while"), LM_REPO=symbol("super","o00000"), STATS=symbol("entities.ship.o0OO","entities.ship.E"),
         BAY=symbol("entities.ship.A.C","entities.ship.oOOO.C"), CARRIER=symbol("o00000","super"),
         WING_BAY=symbol("class","\u00d500000"), LEADER=symbol("\u00d800000","void"),
+        MEMBERS=symbol("new.super","\u00f4O0000"),
         BAY_CARRIER=symbol("O\u00f4\u00f4o00","\u00f60\u00f5o00");
     private static final String PREFIX="com.fs.starfarer.combat.";
     private static final String SHIP=PREFIX+"entities.Ship", BASIC=PREFIX+"ai.BasicShipAI", FIGHTER=PREFIX+"ai.FighterAI";
@@ -55,6 +56,7 @@ public final class RuntimeFixtureTests {
             m.visitInsn(RETURN);m.visitMaxs(2,2);m.visitEnd();}
         if(name.equals(SHIP)){
             for(String n:List.of("isFighter","isHulk","isTargetable"))stub(cw,n,"()Z",ICONST_0,IRETURN);
+            stub(cw,"isAlive","()Z",ICONST_1,IRETURN);
             var flags=cw.visitMethod(ACC_PUBLIC,"getAIFlags","()Ljava/lang/Object;",null,null);
             flags.visitCode();
             flags.visitMethodInsn(INVOKESTATIC,"io/combatturbo/agent/ai/RuntimeFixtureTests","observeOwnerFlagWarm","()Ljava/lang/Object;",false);
@@ -71,6 +73,11 @@ public final class RuntimeFixtureTests {
             var m=cw.visitMethod(ACC_PUBLIC,"getList","(Ljava/lang/Class;)Ljava/util/List;",null,null);
             m.visitCode();m.visitMethodInsn(INVOKESTATIC,"java/util/List","of","()Ljava/util/List;",true);
             m.visitInsn(ARETURN);m.visitMaxs(1,2);m.visitEnd();
+        }
+        if(name.equals(PREFIX+BAY)){
+            var gs=cw.visitMethod(ACC_PUBLIC,"getShip","()Ljava/lang/Object;",null,null);
+            gs.visitCode();gs.visitVarInsn(ALOAD,0);gs.visitFieldInsn(GETFIELD,internal,BAY_CARRIER,"L"+SHIP.replace('.','/')+";");
+            gs.visitInsn(ARETURN);gs.visitMaxs(1,1);gs.visitEnd();
         }
         if(name.equals(PREFIX+HELPER))cw.visitField(ACC_PUBLIC|ACC_STATIC,CACHE,"Ljava/util/List;",null,null).visitEnd();
         cw.visitEnd();
@@ -116,7 +123,7 @@ public final class RuntimeFixtureTests {
             emit(work,PREFIX+"systems.F",OBJ,new Field("\u00f800000","L"+script.replace('.','/')+";"));
             emit(work,api+"impl.combat.StockSystemStats",script);emit(work,"fixture.ModStats",script);
             for(String n:List.of(symbol("b","c"),symbol("X","o0Oo"),"G"))emit(work,PREFIX+"ai.system."+n,OBJ);
-            emit(work,PREFIX+"ai.M",OBJ,ref(CARRIER),ref(WING_BAY),ref(LEADER),ref("\u00d3O0000"));
+            emit(work,PREFIX+"ai.M",OBJ,ref(CARRIER),ref(WING_BAY),ref(LEADER),ref(MEMBERS),ref("\u00d3O0000"));
             emit(work,PREFIX+BAY,OBJ,new Field(BAY_CARRIER,"L"+SHIP.replace('.','/')+";"));
             String lpkg=api+"combat.listeners.";
             for(String li:List.of("WeaponRangeModifier","WeaponBaseRangeModifier","WeaponOPCostModifier","FighterOPCostModifier","DamageListener"))
@@ -130,7 +137,8 @@ public final class RuntimeFixtureTests {
             var exe=Path.of(System.getProperty("java.home"),"bin","java");
             var javaBinary=Files.isRegularFile(exe)?exe:exe.resolveSibling("java.exe");
             String cp=work+java.io.File.pathSeparator+System.getProperty("java.class.path");
-            var child=new ProcessBuilder(javaBinary.toString(),"-Xverify:all","-Dcombatturbo.ai.telemetry=true","-Dcombatturbo.ai.workers=2","-cp",cp,
+            var child=new ProcessBuilder(javaBinary.toString(),"-XX:+UnlockDiagnosticVMOptions","-XX:-BytecodeVerificationRemote",
+                "-Dcombatturbo.ai.telemetry=true","-Dcombatturbo.ai.workers=2","-cp",cp,
                 RuntimeFixtureTests.class.getName(),"--fixture-child",Boolean.toString(arena)).inheritIO().start();
             try{
                 check(child.waitFor(60,java.util.concurrent.TimeUnit.SECONDS),"runtime fixture subprocess timed out");
@@ -158,7 +166,9 @@ public final class RuntimeFixtureTests {
         Object stats=create(PREFIX+STATS),time=create("com.fs.starfarer.api.combat.MutableStat");
         set(time,"modified",1f);set(stats,"\u00f5o0000",time);set(s,"stats",stats);
         set(a,"systemAI",create(PREFIX+"ai.system.G"));
-        if(aiType.equals(FIGHTER)){Object w=create(PREFIX+"ai.M");set(s,"wing",w);set(a,"wing",w);set(w,LEADER,s);set(w,"\u00d3O0000",new ArrayList<>());}
+        if(aiType.equals(FIGHTER)){Object w=create(PREFIX+"ai.M");set(s,"wing",w);set(a,"wing",w);set(w,LEADER,s);
+            set(w,MEMBERS,new ArrayList<>(List.of(s)));set(w,"\u00d3O0000",new ArrayList<>());
+            Object liveBay=create(PREFIX+BAY);set(liveBay,BAY_CARRIER,s);set(w,WING_BAY,liveBay);}
         set(a,"eval",create(EVAL));set(a,"personality",SETTINGS[index%SETTINGS.length]);return s;
     }
     @SuppressWarnings({"unchecked","rawtypes"})

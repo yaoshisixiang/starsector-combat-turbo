@@ -44,8 +44,10 @@ public final class PatchEngine implements ClassFileTransformer {
         Boolean hasDotted=null;
         for(CombatPatch p:active){
             long t=0;
+            boolean candidate=false, committed=false;
             try{
                 if(!p.targetCandidateFilter(name))continue;
+                candidate=true;
                 if(profile==VersionProfile.UNKNOWN && name.startsWith("com/fs/") && VersionProfile.sensitive(p.id())){
                     TurboRuntime.report(p.id(),SKIPPED_STRUCTURAL,"unknown or mixed core symbols",name,0);continue;
                 }
@@ -63,17 +65,36 @@ public final class PatchEngine implements ClassFileTransformer {
                 if(profile.isRc10() && (p.id().equals("render-sprite-batch") || p.id().equals("render-engine-flame-batch"))){
                     TurboRuntime.report(p.id(),SKIPPED_STRUCTURAL,"render opt-in has no certified RC10 contract",name,System.nanoTime()-t);continue;
                 }
-                if(marked(probe,p.id())){TurboRuntime.report(p.id(),APPLIED,"ownership marker already present",name,System.nanoTime()-t);continue;}
+                if(marked(probe,p.id())){
+                    p.onCommit(loader,name);
+                    committed=true;
+                    TurboRuntime.report(p.id(),APPLIED,"ownership marker already present",name,System.nanoTime()-t);
+                    continue;
+                }
                 MatchPlan plan=p.inspect(probe);
                 if(!plan.matched()){TurboRuntime.report(p.id(),SKIPPED_STRUCTURAL,plan.reason(),name,System.nanoTime()-t);continue;}
                 plan=p.inspectDependencies(loader,probe,plan);
                 if(!plan.matched()){TurboRuntime.report(p.id(),SKIPPED_STRUCTURAL,plan.reason(),name,System.nanoTime()-t);continue;}
                 ClassNode edit=BytecodeChecks.read(current);p.apply(edit,plan);mark(edit,p.id());
                 Hierarchy h=new Hierarchy(loader,edit);var cw=new NonLoadingClassWriter(h);edit.accept(cw);byte[] trial=cw.toByteArray();
+                if(strictCflhDottedNames){
+                    boolean dottedHit=BytecodeChecks.hasDottedMemberName(trial);
+                    if(!dottedHit)dottedHit=!BytecodeChecks.dottedNames(trial).isEmpty();
+                    if(dottedHit){
+                        TurboRuntime.report(p.id(),SKIPPED_STRUCTURAL,"post-transform dotted member name",name,System.nanoTime()-t);continue;
+                    }
+                }
                 ClassNode checked=BytecodeChecks.verify(current,trial,h);
                 if(!p.postVerify(BytecodeChecks.read(current),checked)||!marked(checked,p.id()))throw new IllegalStateException("patch postcondition");
-                TurboRuntime.report(p.id(),APPLIED,plan.reason(),name,System.nanoTime()-t);current=trial;
+                current=trial;
+                p.onCommit(loader,name);
+                committed=true;
+                TurboRuntime.report(p.id(),APPLIED,plan.reason(),name,System.nanoTime()-t);
             } catch(Throwable e){TurboRuntime.report(p.id(),FAILED_VERIFY,e.getClass().getSimpleName()+": "+e.getMessage(),name,t==0?0:System.nanoTime()-t);}
+            finally{if(candidate&&!committed)safeReject(p,loader,name);}
         }return current==bytes?null:current;}
+    }
+    private static void safeReject(CombatPatch patch,ClassLoader loader,String name){
+        try{patch.onReject(loader,name);}catch(Throwable ignored){/* One observer cannot abort the transform. */}
     }
 }

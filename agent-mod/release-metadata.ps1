@@ -25,7 +25,7 @@ function Get-TurboGameVersion([string]$gameRoot) {
 
 function Set-TurboGameVersion([string]$metadataPath,[string]$gameVersion) {
     $metadata=Get-Content -LiteralPath $metadataPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if($metadata.version -cne '0.9.4' -or $metadata.utility -isnot [string] -or $metadata.utility -cne 'true') {
+    if($metadata.version -cne '0.9.5' -or $metadata.utility -isnot [string] -or $metadata.utility -cne 'true') {
         throw "Invalid release metadata: $metadataPath"
     }
     $metadata.gameVersion=$gameVersion

@@ -9,6 +9,8 @@ class Config {
     private static final Set<String> CAMPAIGN = Set.of("mod-profiler", "campaign-reach-economy-cache", "campaign-market-fastpath", "campaign-fleet-broadphase");
     static final Set<String> WAVE5_RENDER=Set.of("render-sprite-batch", "render-engine-flame-batch");
     static final Set<String> WAVE5_CAMPAIGN=Set.of("campaign-entity-scripts-empty-guard", "campaign-pattern-cache", "campaign-memory-empty-guard");
+    static final Set<String> RETIRED_EXPERIMENTAL=Set.of("render-sprite-batch", "render-engine-flame-batch", "campaign-pattern-cache", "campaign-reach-economy-cache", "campaign-fleet-broadphase");
+    private static final Set<String> RETIRED_EXPERIMENTAL_WARNED=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Properties p;
     Config(Properties p){this.p=new Properties();this.p.putAll(p);}
     static void warn(String message){TurboRuntime.log(java.util.logging.Level.WARNING,message);}
@@ -108,6 +110,16 @@ class Config {
         return requested(patch.id(),patch.defaultEnabled());
     }
     private boolean requested(String id,boolean defaultOn){
+        boolean enabled=requestedCore(id,defaultOn);
+        if(RETIRED_EXPERIMENTAL.contains(id)&&!Boolean.getBoolean("combatturbo.dev.allowRetiredExperimental")){
+            if(enabled&&RETIRED_EXPERIMENTAL_WARNED.add(id)){
+                warn("Patch "+id+" is retired in v0.9.5 and ignored unless -Dcombatturbo.dev.allowRetiredExperimental=true is set; remove obsolete patch."+id+" settings.");
+            }
+            return false;
+        }
+        return enabled;
+    }
+    private boolean requestedCore(String id,boolean defaultOn){
         String k="patch."+id;
         String sys=System.getProperty("combatturbo."+k);
         if(sys==null)sys=System.getProperty("combatturbo."+k+".enabled");
@@ -119,6 +131,7 @@ class Config {
         // precedence as the loop itself. An explicit VM guard override still wins.
         if(guard && requested("wave4-ai-parallel-loop",false))return true;
         String group=ai?"wave4-ai":
+            id.startsWith("fighter-ai-")?"fighter-ai":
             WAVE5_RENDER.contains(id)?"wave5-render":
             WAVE5_CAMPAIGN.contains(id)?"wave5-campaign":
             CAMPAIGN.contains(id)?"wave4-campaign":null;

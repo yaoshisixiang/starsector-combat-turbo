@@ -50,20 +50,19 @@ final class TurboStateBridge {
         "patch.wave4-ai-guard-custom-data",
         "patch.wave4-ai-guard-timeout-map",
         "patch.wave4-ai-guard-dynamic-stats",
-        "patch.wave4-ai-guard-behavior-commit"
+        "patch.wave4-ai-guard-behavior-commit",
+        "patch.fighter-ai-target-wing-fastpath",
+        "patch.fighter-ai-returning-race-guard",
+        "patch.fighter-ai-leader-threat-snapshot",
+        "patch.fighter-ai-missile-squad-cache"
     };
     static final String[] CAMPAIGN_CORE_KEYS = {
         "patch.campaign-market-fastpath",
         "patch.campaign-entity-scripts-empty-guard",
         "patch.campaign-memory-empty-guard"
     };
-    static final String[] EXPERIMENTAL_KEYS = {
-        "patch.campaign-reach-economy-cache",
-        "patch.campaign-fleet-broadphase",
-        "patch.campaign-pattern-cache",
-        "patch.render-sprite-batch",
-        "patch.render-engine-flame-batch"
-    };
+    // Mod profiler key: active only on 0.98a-RC8; safely skipped on 0.98.5a-RC10.
+    static final String MOD_PROFILER_KEY = "patch.mod-profiler";
 
     static final class Status {
         final boolean active;
@@ -132,26 +131,23 @@ final class TurboStateBridge {
         final boolean combatCoreEnabled;
         final boolean campaignCoreEnabled;
         final boolean diagnosticsEnabled;
-        final boolean experimentalEnabled;
 
         UserPrefs(
             boolean masterEnabled,
             boolean aiParallelEnabled,
             boolean combatCoreEnabled,
             boolean campaignCoreEnabled,
-            boolean diagnosticsEnabled,
-            boolean experimentalEnabled
+            boolean diagnosticsEnabled
         ) {
             this.masterEnabled = masterEnabled;
             this.aiParallelEnabled = aiParallelEnabled;
             this.combatCoreEnabled = combatCoreEnabled;
             this.campaignCoreEnabled = campaignCoreEnabled;
             this.diagnosticsEnabled = diagnosticsEnabled;
-            this.experimentalEnabled = experimentalEnabled;
         }
 
         static UserPrefs defaults() {
-            return new UserPrefs(true, true, true, true, false, false);
+            return new UserPrefs(true, true, true, true, false);
         }
     }
 
@@ -205,15 +201,8 @@ final class TurboStateBridge {
             boolean campaign = getBool(p, "patch.campaign-market-fastpath", true)
                 || getBool(p, "patch.campaign-entity-scripts-empty-guard", true)
                 || getBool(p, "patch.campaign-memory-empty-guard", true);
-            boolean diag = getBool(p, "telemetry.enabled", false)
-                || getBool(p, "patch.method-timing.enabled", false)
-                || getBool(p, "patch.mod-profiler", false);
-            boolean exp = getBool(p, "patch.campaign-reach-economy-cache", false)
-                || getBool(p, "patch.campaign-fleet-broadphase", false)
-                || getBool(p, "patch.campaign-pattern-cache", false)
-                || getBool(p, "patch.render-sprite-batch", false)
-                || getBool(p, "patch.render-engine-flame-batch", false);
-            return new UserPrefs(master, ai, combat, campaign, diag, exp);
+            boolean diag = getBool(p, MOD_PROFILER_KEY, false);
+            return new UserPrefs(master, ai, combat, campaign, diag);
         } catch (IOException | RuntimeException | LinkageError e) {
             try {
                 Global.getLogger(TurboStateBridge.class).warn("Failed to read user prefs from common: " + e);
@@ -247,15 +236,8 @@ final class TurboStateBridge {
             sb.append(key).append('=').append(prefs.campaignCoreEnabled).append('\n');
         }
         sb.append('\n');
-        sb.append("# Diagnostics and mod profiler (default off)\n");
-        sb.append("telemetry.enabled=").append(prefs.diagnosticsEnabled).append('\n');
-        sb.append("patch.method-timing.enabled=").append(prefs.diagnosticsEnabled).append('\n');
-        sb.append("patch.mod-profiler=").append(prefs.diagnosticsEnabled).append('\n');
-        sb.append('\n');
-        sb.append("# Experimental optional campaign caches & Wave 5 render batching (default off)\n");
-        for (String key : EXPERIMENTAL_KEYS) {
-            sb.append(key).append('=').append(prefs.experimentalEnabled).append('\n');
-        }
+        sb.append("# Mod profiler (0.98a-RC8 only; skipped on 0.98.5a-RC10; default off)\n");
+        sb.append(MOD_PROFILER_KEY).append('=').append(prefs.diagnosticsEnabled).append('\n');
         try {
             Global.getSettings().writeTextFileToCommon(USER_CONFIG_COMMON_NAME, sb.toString());
             return true;

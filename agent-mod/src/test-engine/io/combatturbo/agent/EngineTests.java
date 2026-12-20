@@ -10,6 +10,7 @@ public final class EngineTests {
     static final ClassLoader SYS=ClassLoader.getSystemClassLoader();
     static int passed;
     static void ok(boolean x){if(!x)throw new AssertionError(TurboRuntime.snapshot());}
+    static void ok(boolean x,String message){if(!x)throw new AssertionError(message+"\n"+TurboRuntime.snapshot());}
     static void pass(String name){passed++;System.out.println("PASS "+name);}
     static void method(ClassWriter w,String name,boolean broken){
         MethodVisitor m=w.visitMethod(ACC_PUBLIC,name,"(I)I",null,null);m.visitCode();m.visitVarInsn(ILOAD,1);
@@ -120,6 +121,8 @@ public final class EngineTests {
         }finally{service.shutdownNow();}
         pass("grid created by worker; owner publication blocks foreign writers; releases after barrier");
         v094Tests();
+        v095Tests();
+        PatchCommitTests.run();
         System.out.println("ENGINE "+passed+"/"+passed);
     }
     static void v094Tests()throws Exception{
@@ -183,5 +186,102 @@ public final class EngineTests {
         ok(strict.transform(SYS,"com/fs/fake/CleanCore",null,null,cl.toByteArray())!=null);
         ok(TurboRuntime.snapshot().contains("com/fs/fake/CleanCore=Entry[state=APPLIED"));
         pass("v0.9.4 PatchEngine strictCflhDottedNames skips dotted com/fs/* and patches clean com/fs/*");
+    }
+    // v0.9.5 strict CFLH exit recheck: fast precheck sees no dotted member on the clean input, the full visitor sees the
+    // dotted name introduced by the trial (bootstrap-handle name, field, method, invokedynamic name, annotation element,
+    // none of which CheckClassAdapter rejects on its own).
+    static CombatPatch classTrial(String id, Consumer<ClassNode> edit) {
+        return new CombatPatch(){
+            public String id(){return id;} public String description(){return "fixture introducing a dotted constant-pool/declared member name";} public boolean defaultEnabled(){return true;}
+            public boolean targetCandidateFilter(String n){return NAME.equals(n);}
+            public MatchPlan inspect(ClassNode n){n.fields.clear();return MatchPlan.hit("tick","(I)I");}
+            public void apply(ClassNode n,MatchPlan plan){edit.accept(n);}
+            public boolean postVerify(ClassNode n){return true;}
+        };
+    }
+    static void strictDottedTrial(String id, Consumer<ClassNode> edit) throws Exception {
+        byte[] clean=fixture("stable",false,false);
+        ok(!BytecodeChecks.hasDottedMemberName(clean)&&BytecodeChecks.dottedNames(clean).isEmpty(),id+": fixture is not clean");
+        CombatPatch p=classTrial(id,edit);
+        PatchEngine strict=new PatchEngine(new Config(new Properties()),List.of(p),true);
+        byte[] refused=strict.transform(SYS,NAME,null,null,clean);
+        ok(refused==null,id+": strict CFLH engine returned a trial with a post-transform dotted name");
+        ok(TurboRuntime.entry(id).state()==SKIPPED_STRUCTURAL,id+": strict state "+TurboRuntime.entry(id).state());
+        ok(TurboRuntime.entry(id).reason()!=null&&!TurboRuntime.entry(id).reason().isEmpty(),id+": strict reason empty");
+        ok(execute(clean,"stable")==9,id+": clean input was altered");
+        pass("v0.9.5 strict CFLH exit recheck: "+id+" trial refused (SKIPPED_STRUCTURAL, reason includes "+TurboRuntime.entry(id).reason()+"), original class still executable");
+    }
+    static void v095Tests() throws Exception {
+        byte[] clean=fixture("stable",false,false);
+        ok(!BytecodeChecks.hasDottedMemberName(clean),"v0.9.5 fixture: fast dotted precheck should be false on clean input");
+        ok(BytecodeChecks.dottedNames(clean).isEmpty(),"v0.9.5 fixture: clean input has dotted names "+BytecodeChecks.dottedNames(clean));
+        var bsm=new Handle(H_INVOKESTATIC,"java/lang/invoke/LambdaMetafactory","bootstrap.dotted","(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",false);
+        String pid="cflh-post-dotted";
+        CombatPatch dotted=new CombatPatch(){
+            public String id(){return pid;} public String description(){return "fixture introducing a dotted constant-pool member name";} public boolean defaultEnabled(){return true;}
+            public boolean targetCandidateFilter(String n){return NAME.equals(n);}
+            public MatchPlan inspect(ClassNode n){n.fields.clear();return MatchPlan.hit("tick","(I)I");}
+            public void apply(ClassNode n,MatchPlan plan){
+                MethodNode m=n.methods.stream().filter(x->x.name.equals(plan.method())).findFirst().orElseThrow();
+                InsnList list=new InsnList();
+                list.add(new InvokeDynamicInsnNode("run","()Ljava/lang/Runnable;",bsm));
+                list.add(new InsnNode(POP));
+                m.instructions.insert(list);
+            }
+            public boolean postVerify(ClassNode n){return n.fields.size()==1;}
+        };
+        PatchEngine strict=new PatchEngine(new Config(new Properties()),List.of(dotted),true);
+        byte[] refused=strict.transform(SYS,NAME,null,null,clean);
+        ok(refused==null,"v0.9.5 strict CFLH engine returned a trial with a post-transform dotted member name");
+        ok(TurboRuntime.entry(pid).state()==SKIPPED_STRUCTURAL,"v0.9.5 strict state "+TurboRuntime.entry(pid).state());
+        ok(TurboRuntime.entry(pid).reason().contains("post-transform dotted member name"),"v0.9.5 strict reason "+TurboRuntime.entry(pid).reason());
+        ok(execute(clean,"stable")==9,"v0.9.5 clean input was altered");
+        pass("v0.9.5 strict CFLH exit recheck: fast precheck=false, full visitor finds post-transform dotted member name, trial refused");
+        PatchEngine loose=new PatchEngine(new Config(new Properties()),List.of(dotted),false);
+        byte[] applied=loose.transform(SYS,NAME,null,null,clean);
+        ok(applied!=null,"v0.9.5 strict=false no longer applies (behavior changed)");
+        ok(TurboRuntime.entry(pid).state()==APPLIED,"v0.9.5 strict=false state "+TurboRuntime.entry(pid).state());
+        ok(BytecodeChecks.dottedNames(applied).contains("bootstrap.dotted"),"v0.9.5 strict=false trial lost the dotted name");
+        pass("v0.9.5 strict=false CFLH gate keeps pre-existing behavior: trial applied and returned");
+
+        // Field: a dotted declared field name introduced only by the trial.
+        strictDottedTrial("cflh-post-field", n -> n.fields.add(new FieldNode(ACC_PRIVATE|ACC_STATIC,"dotted.field","I",null,null)));
+        // Method: a dotted declared method name (with valid code) introduced only by the trial.
+        strictDottedTrial("cflh-post-method", n -> {
+            MethodNode m=new MethodNode(ACC_PUBLIC|ACC_STATIC,"dotted.method","()V",null,null);
+            m.instructions.add(new InsnNode(RETURN));
+            n.methods.add(m);
+        });
+        // invokedynamic name: a clean bootstrap handle, only the dynamic call-site name is dotted.
+        Handle cleanBsm=new Handle(H_INVOKESTATIC,"java/lang/invoke/LambdaMetafactory","metafactory",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",false);
+        strictDottedTrial("cflh-post-indy-name", n -> {
+            MethodNode m=n.methods.stream().filter(x->x.name.equals("tick")).findFirst().orElseThrow();
+            InsnList list=new InsnList();
+            list.add(new InvokeDynamicInsnNode("dotted.run","()Ljava/lang/Runnable;",cleanBsm));
+            list.add(new InsnNode(POP));
+            m.instructions.insertBefore(m.instructions.getLast(),list);
+        });
+        // Clean counter-example: a trial with an ordinary added field still applies under strict CFLH and executes.
+        {
+            byte[] cleanIn=fixture("stable",false,false);
+            CombatPatch cleanPatch=classTrial("cflh-clean-trial", n -> n.fields.add(new FieldNode(ACC_PRIVATE|ACC_STATIC,"extra","I",null,null)));
+            PatchEngine cleanStrict=new PatchEngine(new Config(new Properties()),List.of(cleanPatch),true);
+            byte[] cleanOut=cleanStrict.transform(SYS,NAME,null,null,cleanIn);
+            ok(cleanOut!=null&&TurboRuntime.entry("cflh-clean-trial").state()==APPLIED,
+                "clean trial under strict CFLH was refused: "+TurboRuntime.entry("cflh-clean-trial"));
+            ok(BytecodeChecks.dottedNames(cleanOut).isEmpty(),"clean trial introduced dotted names "+BytecodeChecks.dottedNames(cleanOut));
+            ok(execute(cleanOut,"stable")==9,"clean trial changed result");
+            pass("v0.9.5 strict CFLH clean counter-example: ordinary added field trial applies (APPLIED) and executes, no dotted names");
+        }
+        // Annotation element: a dotted annotation element name on a class annotation.
+        strictDottedTrial("cflh-post-annotation-element", n -> {
+            AnnotationNode ann=new AnnotationNode("Lfixture/Marker;");
+            ann.values=new ArrayList<Object>();
+            ann.values.add("dotted.element");
+            ann.values.add(1);
+            if(n.visibleAnnotations==null)n.visibleAnnotations=new ArrayList<>();
+            n.visibleAnnotations.add(ann);
+        });
     }
 }

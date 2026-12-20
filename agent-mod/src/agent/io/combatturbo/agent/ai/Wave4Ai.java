@@ -4,6 +4,8 @@ import io.combatturbo.agent.VersionProfile;
 import io.combatturbo.agent.TurboRuntime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Level;
 
 /** The packaged scheduler request and a positive vanilla admission contract are separate. */
 public final class Wave4Ai {
@@ -12,6 +14,13 @@ public final class Wave4Ai {
         var result=new ArrayList<CombatPatch>(SharedStatePatches.patches());
         result.add(new ParallelAiLoopPatch());
         return List.copyOf(result);
+    }
+    /** Vanilla FighterAI optimizations; default ON and independently switchable via the fighter-ai group. */
+    public static List<CombatPatch> fighterPatches(){
+        return List.of(new io.combatturbo.agent.FighterAiTargetWingFastpathPatch(),
+            new io.combatturbo.agent.FighterAiReturningRaceGuardPatch(),
+            new io.combatturbo.agent.ThreatShipSnapshotPatch(),
+            new io.combatturbo.agent.FighterMissileSquadCachePatch());
     }
     // No opt-in property is allowed to override an absent proof. These are real
     // gameplay dependencies in the pinned jars, not a test-only timing threshold.
@@ -22,7 +31,7 @@ public final class Wave4Ai {
         engine -> DualLaneGate.exact(engine, DualLaneGate.C + "CombatEngine")
     );
     public static int reviewedContractCount(){return REVIEWED.size();}
-    private static final String[] REQUIRED={"wave4-ai-guard-profiler","wave4-ai-guard-oo0o","wave4-ai-guard-attack-flag","wave4-ai-guard-bounds","wave4-ai-guard-mutable-stat","wave4-ai-guard-stat-bonus","collision-grid","fleet-manager-deployed-index","repo-getlist-cache","wave4-ai-guard-ai-flags","wave4-ai-guard-ship-target","wave4-ai-guard-custom-data","wave4-ai-guard-timeout-map","wave4-ai-guard-dynamic-stats","wave4-ai-guard-behavior-commit","wave4-ai-parallel-loop"};
+    private static final List<String> REQUIRED=TurboRuntime.WAVE4_REQUIRED_IDS;
     private static final ClassValue<Boolean> COLLECTION_CARRIERS=new ClassValue<>(){
         protected Boolean computeValue(Class<?> engine){
             try{
@@ -34,14 +43,47 @@ public final class Wave4Ai {
             }catch(ClassNotFoundException|LinkageError ex){return false;}
         }
     };
+    private record Admission(boolean certified,int requiredOk,String reason){}
+    private static final AtomicReference<String> LAST_ADMISSION_LOG=new AtomicReference<>();
+    public static void resetForTests(){LAST_ADMISSION_LOG.set(null);}
+    private static Admission admission(Object engine){
+        int ok=0;StringBuilder missing=new StringBuilder();
+        for(String id:REQUIRED){
+            var entry=TurboRuntime.entry(id);
+            if(entry!=null&&entry.state()==TurboRuntime.State.APPLIED)ok++;
+            else missing.append(missing.length()==0?"":",").append(id);
+        }
+        String reason;
+        if(engine==null)reason="no_engine";
+        else if(REVIEWED.isEmpty())reason="no_exact_contract";
+        else if(engine.getClass().getClassLoader()!=ClassLoader.getSystemClassLoader())reason="system_loader_unavailable";
+        else if(VersionProfile.detect(engine.getClass().getClassLoader())==VersionProfile.UNKNOWN)reason="unknown_version_profile";
+        else if(!COLLECTION_CARRIERS.get(engine.getClass()))reason="collection_carriers_unavailable";
+        else if(ok<REQUIRED.size())reason="missing_required:"+missing;
+        else{
+            boolean accepted=false;
+            for(var contract:REVIEWED)if(contract.accepts(engine)){accepted=true;break;}
+            reason=accepted?null:"no_exact_contract";
+        }
+        return new Admission(reason==null,ok,reason);
+    }
     public static boolean certified(Object engine){
-        if(engine==null||REVIEWED.isEmpty()||engine.getClass().getClassLoader()!=ClassLoader.getSystemClassLoader()
-            ||VersionProfile.detect(engine.getClass().getClassLoader())==VersionProfile.UNKNOWN||!COLLECTION_CARRIERS.get(engine.getClass()))return false;
-        for(var id:REQUIRED){var entry=TurboRuntime.entry(id);if(entry==null||entry.state()!=TurboRuntime.State.APPLIED)return false;}
-        for(int i=0;i<REVIEWED.size();i++)if(REVIEWED.get(i).accepts(engine))return true;
-        return false;
+        boolean certified=false;int ok=0;String reason="certification_error";
+        try{
+            Admission admission=admission(engine);
+            certified=admission.certified();ok=admission.requiredOk();reason=admission.reason();
+        }catch(Throwable failure){
+            reason="certification_error:"+failure.getClass().getSimpleName();
+            try{ok=TurboRuntime.wave4RequiredOk();}catch(Throwable ignored){}
+        }
+        boolean requested=Boolean.parseBoolean(System.getProperty("io.combatturbo.ai.requested","false"));
+        String message="Wave 4 Dual-Lane scheduler: requested="+requested+" certified="+certified
+            +" workers="+CombatWorkerPool.configuredWorkers()+" required_ok="+ok+"/"+REQUIRED.size()
+            +(certified?"":" reason="+reason);
+        if(!message.equals(LAST_ADMISSION_LOG.getAndSet(message)))
+            TurboRuntime.log(Level.INFO,message);
+        return certified;
     }
     public static final String ADMISSION_STATUS=
         "RC8/RC10 exact engine shape + 16 applied prerequisites, followed by per-actor/wing admission; not a proof of serial ordering";
 }
-

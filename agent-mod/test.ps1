@@ -1,4 +1,8 @@
 . "$PSScriptRoot/common.ps1"
+# Invalidate the previous success before even compiling: a failed retry cannot authorize packaging.
+$resultPath=Join-Path (Split-Path -Parent $testTranscript) 'last-test-result.json'
+if(Test-Path -LiteralPath $resultPath){Remove-Item -LiteralPath $resultPath -Force}
+$passCount=0
 $localTemp=Join-Path $Root ('build/test-temp-'+[guid]::NewGuid().ToString('N'))
 Mk $localTemp
 $savedTMP=$env:TMP
@@ -18,6 +22,7 @@ $t=Join-Path $Root ('build/test-'+[guid]::NewGuid().ToString('N'))
 Mk $t
 Start-Transcript -Path $testTranscript -Force | Out-Null
 try {
+& {
 Write-Output ("Shell="+$PSVersionTable.PSVersion.ToString())
 $agent="$dist/agent/combat-turbo-agent.jar"
 $agentRelative=$agent.Substring($Root.Length+1).Replace('\','/')
@@ -44,6 +49,62 @@ foreach($j in $jars){
     }}finally{$z.Dispose()}
 }
 Write-Output 'PASS distribution audit: all classes <= Java 17, no game/test/unrelocated ASM classes'
+# v0.9.5 R04/DSH Minor 4: the hard-conflict TurboModPlugin text must not tell users to rerun install.bat;
+# the non-conflict branch must still contain install.bat (counter-example proving the parser picked the right blocks).
+$modPluginText=[IO.File]::ReadAllText((Join-Path $Root 'src/mod/io/combatturbo/mod/TurboModPlugin.java'))
+$modPluginBranch=[regex]::Match($modPluginText,'if\s*\(\s*reason\.startsWith\("CONFLICT_"\)[^{]*\{(?<conflict>.*?)\}\s*else\s*\{(?<normal>.*?)\}',[Text.RegularExpressions.RegexOptions]::Singleline)
+if(!$modPluginBranch.Success){throw 'TurboModPlugin CONFLICT_* if/else branch not found'}
+$modPluginMsg='msg\s*=\s*"(?<msg>(?:[^"\\]|\\.)*)"'
+$conflictMsgMatch=[regex]::Match($modPluginBranch.Groups['conflict'].Value,$modPluginMsg)
+$normalMsgMatch=[regex]::Match($modPluginBranch.Groups['normal'].Value,$modPluginMsg)
+if(!$conflictMsgMatch.Success -or !$normalMsgMatch.Success){throw 'TurboModPlugin msg assignment missing in CONFLICT_* or non-conflict branch'}
+if($conflictMsgMatch.Groups['msg'].Value -match 'install\.bat'){throw ('TurboModPlugin hard-conflict text must not mention install.bat: '+$conflictMsgMatch.Groups['msg'].Value)}
+if($modPluginBranch.Groups['normal'].Value -notmatch 'install\.bat'){throw ('TurboModPlugin non-conflict branch must still mention install.bat (counter-example): '+$modPluginBranch.Groups['normal'].Value)}
+Write-Output 'PASS TurboModPlugin source text: CONFLICT_* branch has no install.bat instruction; inactive non-conflict branch still points to install.bat (parser counter-example)'
+function Assert-BatCrlf([string]$path,[switch]$ReturnError){
+    $b=[IO.File]::ReadAllBytes($path)
+    $errorText=$null
+    if($b.Length -eq 0){$errorText="empty BAT: $path"}
+    elseif($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF){$errorText="UTF-8 BOM in BAT: $path"}
+    else{
+        for($i=0;$i -lt $b.Length;$i++){
+            if($b[$i] -eq 0x0A -and ($i -eq 0 -or $b[$i-1] -ne 0x0D)){$errorText="bare LF in BAT at byte $i`: $path";break}
+        }
+    }
+    if($ReturnError){return $errorText}
+    if($errorText){throw $errorText}
+}
+$batSamples=Join-Path $t 'bat-crlf-samples'
+Mk $batSamples
+$utf8=[Text.Encoding]::UTF8
+$bom=[byte[]]@(0xEF,0xBB,0xBF)
+$hitSamples=[ordered]@{
+    'bare-lf'=($utf8.GetBytes("@echo off`n"))
+    'bom-crlf'=([byte[]]($bom+$utf8.GetBytes("@echo off`r`n")))
+    'bom-bare-lf'=([byte[]]($bom+$utf8.GetBytes("@echo off`n")))
+}
+$okSamples=[ordered]@{
+    'crlf-ascii'=($utf8.GetBytes("@echo off`r`n"))
+    'crlf-utf8-cjk'=($utf8.GetBytes("@echo off`r`necho "+[char]0x4E2D+[char]0x6587+"`r`n"))
+    'single-line-no-newline'=($utf8.GetBytes("@echo off"))
+}
+try {
+    foreach($k in $hitSamples.Keys){
+        $p=Join-Path $batSamples ("hit-"+$k+".bat")
+        [IO.File]::WriteAllBytes($p,[byte[]]$hitSamples[$k])
+        $errText=Assert-BatCrlf $p -ReturnError
+        if(!$errText){throw "CRLF guard false-negative: $k"}
+    }
+    foreach($k in $okSamples.Keys){
+        $p=Join-Path $batSamples ("ok-"+$k+".bat")
+        [IO.File]::WriteAllBytes($p,[byte[]]$okSamples[$k])
+        $errText=Assert-BatCrlf $p -ReturnError
+        if($errText){throw "CRLF guard false-positive: $k ($errText)"}
+    }
+} finally {Remove-Item -LiteralPath $batSamples -Recurse -Force -ErrorAction SilentlyContinue}
+Assert-BatCrlf (Join-Path $Root 'pack/install.bat')
+Assert-BatCrlf (Join-Path $Root 'pack/uninstall.bat')
+Write-Output 'PASS Assert-BatCrlf .bat guard: 3 positive counterexamples rejected, 3 negative samples accepted, pack install/uninstall pure CRLF no BOM'
 function AssertSame([string]$p,[byte[]]$b){if([Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -cne [Convert]::ToBase64String($b)){throw "byte mismatch: $p"}}
 . "$PSScriptRoot/release-metadata.ps1"
 $expectedVersion=Get-TurboGameVersion $Game
@@ -65,6 +126,18 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
     RunNative $java @('-Xverify:all','-Dcombatturbo.testFixtures=true','-cp',"$t/engine;$w/agent;$lib",'io.combatturbo.agent.EngineTests') | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.DualReleaseMatrix',"$dist/config/combat_turbo.properties",$expectedProfile) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.UserConfigAndRuntimeBridgeTest') | ForEach-Object {Write-Host $_}
+    # Track B offline verification (fighter-ai target fastpath / returning race guard / leader threat snapshot / missile squad cache).
+    RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.Item4FighterAiBytecodeTest',"$t/wave",$expectedProfile) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.Item2FighterAdvanceBytecodeTest',"$t/wave",$expectedProfile) | ForEach-Object {Write-Host $_}
+    # The original stock classes have illegal dotted member names; this isolated behavioral
+    # fixture does not replace the strict bytecode verification suite above.
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.ai.RealWingPrepareFixture',$expectedProfile) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.Item1ThreatSnapshotTest',"$t/wave",$expectedProfile) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.Item3MissileCacheTest',"$t/wave",$expectedProfile) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.GroupOverrideAndStrictCflhTest',"$Root/pack/config/combat_turbo.properties",$expectedProfile) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.RetiredExperimentalGateTest',"$Root/pack/config/combat_turbo.properties") | ForEach-Object {Write-Host $_}
+    # SettingsAPI signatures mention Vector2f (lwjgl_util/lwjgl) and org.json types; Proxy scans them all.
+    RunNative $java @('-Xverify:all','-cp',"$t/host;$agent;$mod;$Api;$Game/starsector-core/*",'io.combatturbo.mod.ModUiPrefsTest',"$Root/src/mod/io/combatturbo/mod") | ForEach-Object {Write-Host $_}
     $peer = "$t/retransform-peer.jar"
     $peerManifest = "$t/retransform-peer.mf"
     [IO.File]::WriteAllText($peerManifest,"Manifest-Version: 1.0`r`nPremain-Class: fixture.CoexistProbe`r`nCan-Retransform-Classes: true`r`nCan-Redefine-Classes: true`r`n`r`n",[Text.UTF8Encoding]::new($false))
@@ -74,9 +147,22 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
     $coexistCfg="$t/$name-coexist.properties"
     [IO.File]::WriteAllText($coexistCfg,"patch.method-timing.enabled=true`ntelemetry.enabled=true`nlog.path=`n",[Text.UTF8Encoding]::new($false))
     $coexistArg="-javaagent:$agentRelative="+$coexistCfg.Substring($Root.Length+1)
-    RunNative $java @('-Xverify:all','-Dcombatturbo.testFixtures=true',$coexistArg,"-javaagent:$peer",'-cp',"$t/host;$agent",'fixture.CoexistProbe') | ForEach-Object {Write-Host $_}
+    $coexistOut=@(& $java @('-Xverify:all','-Dcombatturbo.testFixtures=true',$coexistArg,"-javaagent:$peer",'-cp',"$t/host;$agent",'fixture.CoexistProbe') 2>&1 | ForEach-Object {$s="$($_)"; Write-Host $s; $s})
+    if($LASTEXITCODE -ne 0){throw "CoexistProbe exited $LASTEXITCODE"}
+    $coexistText=$coexistOut -join "`n"
+    if($coexistText -notmatch 'Startup summary: Combat Turbo 0\.9\.5 java=\d+ vendor=.+? \| co-loaded agents=\[[^\]]*retransform-peer\.jar[^\]]*\] mods=(?:not-located|\[[^\]]*\]) clues=\[[^\]]*\]'){throw "missing co-loaded startup summary in $name CoexistProbe output"}
     RunNative $java @('-Xverify:all',$coexistArg,'-cp',"$t/host;$agent",'fixture.FixtureGate') | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',"$t/host",'fixture.InstallerCases',$installer,$t) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',"$t/host",'fixture.InstallerV095Cases',$installer,$t,"$Root/src/test-host/fixture-data") | ForEach-Object {Write-Host $_}
+    $javaHome=Split-Path (Split-Path $java -Parent) -Parent
+    $javaLink=Join-Path $t 'java-home'
+    if(!(Test-Path -LiteralPath $javaLink)){New-Item -ItemType Junction -Path $javaLink -Target $javaHome | Out-Null}
+    $relJava=(Join-Path $javaLink 'bin\java.exe').Substring($Root.Length+1)
+    $savedTurboTestJava=$env:TURBO_TEST_JAVA
+    $env:TURBO_TEST_JAVA=$relJava
+    try {
+        RunNative $java @('-Xverify:all','-cp',"$t/host;$agent",'fixture.PremainCases',$agent,$t) | ForEach-Object {Write-Host $_}
+    } finally { $env:TURBO_TEST_JAVA=$savedTurboTestJava }
 
     RunNative $java @('-Xverify:all','-cp',"$t/grid;$w/agent;$lib;$Api;$lwjgl",'io.combatturbo.agent.GridTests',"$Game/starsector-core/starfarer_obf.jar","$t/grid-specimen") | ForEach-Object {Write-Host $_}
     & $java -Xverify:all -cp "$t/wave;$w/agent;$lib;$Game/starsector-core/*" io.combatturbo.agent.WaveTests "$Game/starsector-core" | ForEach-Object {Write-Host $_}
@@ -93,7 +179,7 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
     Mk "$t/wave4-ai-$name"
     Mk "$t/wave4-campaign-$name"
     $wave4CP="$t/wave4-ai;$w/agent;$lib;$core/*"
-    RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.Wave4StackTests',$core) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-Dcombatturbo.dev.allowRetiredExperimental=true','-cp',$wave4CP,'io.combatturbo.agent.Wave4StackTests',$core) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',"$t/wave4-ai;$w/agent;$lib",'io.combatturbo.agent.ai.VanillaBodyWorkerTests',$core) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.ai.FullBodyWorkerTests',$core) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.LegacyConcurrentTests') | ForEach-Object {Write-Host $_}
@@ -106,8 +192,10 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
     }
     # A synthetic scheduler pass cannot certify direct, effectful vanilla execution.
     if($w4Output -match '^BLOCK Task11 real vanilla worker admission:' -or !($w4Output -match "^PASS offline $expectedProfile AI admission:")){$admissionMissing+=$name}
-    RunNative $java @('-Xverify:all','-cp',"$t/wave4-campaign;$w/agent;$lib;$core/*",'io.combatturbo.agent.campaign.Wave4CampaignTests',$core,"$t/wave4-campaign-$name") | ForEach-Object {Write-Host $_}
-    RunNative $java @('-Xverify:all','-cp',"$t/wave5-render;$w/agent;$lib;$core/*",'io.combatturbo.agent.Wave5RenderTests',$core,$expectedProfile) | ForEach-Object {Write-Host $_}
+    $w4CertLog="$t/wave4-ai-$name-cert.log"
+    RunNative $java @('-Xverify:all','-cp',"$t/wave4-ai;$w/agent;$lib",'io.combatturbo.agent.Wave4CertificationTests',$w4CertLog) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-Dcombatturbo.dev.allowRetiredExperimental=true','-cp',"$t/wave4-campaign;$w/agent;$lib;$core/*",'io.combatturbo.agent.campaign.Wave4CampaignTests',$core,"$t/wave4-campaign-$name") | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-Dcombatturbo.dev.allowRetiredExperimental=true','-cp',"$t/wave5-render;$w/agent;$lib;$core/*",'io.combatturbo.agent.Wave5RenderTests',$core,$expectedProfile) | ForEach-Object {Write-Host $_}
     $renderCP="$t/wave5-render;$w/agent;$lib;$core/*"
     RunNative $java @('-Dcombatturbo.render.legacyScopes=false','-Xverify:all','-cp',$renderCP,'io.combatturbo.agent.render.FlameMockTest') | ForEach-Object {Write-Host $_}
     $dormantLog="$t/$name-render-dormant.log"
@@ -164,42 +252,80 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
         $fixtureJvm=if($on){@('-Dcombatturbo.testFixtures=true')}else{@()}
         RunNative $java (@('-Xverify:all')+@($fixtureJvm | Where-Object {$_})+@($arg,'-classpath',"$t/host;$mod;$Api",'fixture.Runner',$expected)) | ForEach-Object {Write-Host $_}
 
-        $msg=[IO.File]::ReadAllText($log);if(!$msg.Contains($expected) -or !$msg.Contains('Combat Turbo 0.9.4: Patch states at application load')){throw "missing state in $log"}
+        $msg=[IO.File]::ReadAllText($log);if(!$msg.Contains($expected) -or !($msg.Contains('Combat Turbo 0.9.5: Patch states at application load') -or $msg.Contains('Patch snapshot at application load'))){throw "missing state in $log"}
+        if($msg -notmatch 'Startup summary: Combat Turbo 0\.9\.5 java=\d+ vendor=.+? \| co-loaded agents=\[\] mods=(?:not-located|\[[^\]]*\]) clues=\[[^\]]*\]'){throw "missing startup summary in $log"}
+        if($mode -ne 'off' -and $msg -notmatch '\[combat-turbo\] Patch (?:summary|snapshot): applied=\d+ disabled=\d+ skipped_structural=\d+ failed_verify=\d+ required_ok=\d+/16'){throw "missing patch summary in $log"}
         Write-Output "PASS $name e2e $mode"
     }
     RunNative $java @('-Xverify:all','-cp',"$t/host;$mod;$Api",'fixture.NoAgent') | ForEach-Object {Write-Host $_}
     # v0.9.4 E2E: verify runtime CFLH probe under strict vs relaxed verification and on real starfarer_obf.jar
-    RunNative $java @('-Xverify:all',$gridArg,'-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.CflhProbeTest','probe','true') | ForEach-Object {Write-Host $_}
-    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-XX:-BytecodeVerificationLocal',$gridArg,'-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.CflhProbeTest','probe','false') | ForEach-Object {Write-Host $_}
+    $cflhCfg="$t/$name-cflh.properties";$cflhLog="$t/$name-cflh.log"
+    [IO.File]::WriteAllText($cflhCfg,"log.path="+$cflhLog.Replace('\','/')+"`n",[Text.UTF8Encoding]::new($false))
+    $cflhArg="-javaagent:$agentRelative="+$cflhCfg.Substring($Root.Length+1)
+    RunNative $java @('-Xverify:all',$cflhArg,'-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.CflhProbeTest','probe','true') | ForEach-Object {Write-Host $_}
+    if(!(Test-Path -LiteralPath $cflhLog) -or [IO.File]::ReadAllText($cflhLog) -notmatch 'CflhNameVerifierProbe: strict=true java=\d+ vendor='){throw "missing CflhNameVerifierProbe strict=true line in $cflhLog"}
+    Remove-Item -LiteralPath $cflhLog -ErrorAction SilentlyContinue
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-XX:-BytecodeVerificationLocal',$cflhArg,'-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.CflhProbeTest','probe','false') | ForEach-Object {Write-Host $_}
+    if(!(Test-Path -LiteralPath $cflhLog) -or [IO.File]::ReadAllText($cflhLog) -notmatch 'CflhNameVerifierProbe: strict=false java=\d+ vendor='){throw "missing CflhNameVerifierProbe strict=false line in $cflhLog"}
     RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib",'io.combatturbo.agent.CflhProbeTest','jar',$core,$expectedProfile) | ForEach-Object {Write-Host $_}
 
     $base=Join-Path $Root ('build/test-install/'+$name+'-'+[guid]::NewGuid().ToString('N'))
     Mk "$base/mods/starsector-combat-turbo/agent"
+    Mk "$base/starsector-core"
+    [IO.File]::WriteAllBytes("$base/starsector.exe",[byte[]]@(77,90))
     Copy-Item -LiteralPath $agent -Destination "$base/mods/starsector-combat-turbo/agent/combat-turbo-agent.jar"
     [IO.File]::WriteAllText("$base/vmparams","-Xms512m -Xmx4g -classpath starfarer.api.jar com.fs.starfarer.StarfarerLauncher`r`n",[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllBytes("$base/fr.vmparams",[Text.Encoding]::UTF8.GetBytes("java -javaagent:faster.jar -classpath x Foo`r`n"))
     [IO.File]::WriteAllBytes("$base/Miko_Rouge.bat",[Text.Encoding]::UTF8.GetBytes("@echo off`r`nrem java -classpath comment`r`necho java -classpath msg com.fs.starfarer.StarfarerLauncher`r`njava -cp other.jar Helper`r`n`"jre/bin/java.exe`" -javaagent:other.jar ^`r`n -classpath x com.fs.starfarer.StarfarerLauncher`r`n"))
     [IO.File]::WriteAllBytes("$base/Miko_Silent.bat",[Text.Encoding]::UTF8.GetBytes("@echo off`njavaw -cp x com.fs.starfarer.StarfarerLauncher`n"))
     $orig=@{};$patched=@{};Get-ChildItem -LiteralPath $base -File | ForEach-Object {$orig[$_.Name]=[IO.File]::ReadAllBytes($_.FullName)}
-    RunNative $java @('-jar',$installer,'--dry-run',$base) | ForEach-Object {Write-Host $_}
+    # v0.9.5: fr.vmparams with a bogus main ("Foo") is an unrecognized-launcher negative case: reported, never edited.
+    $dryOut=@(RunNative $java @('-jar',$installer,'--dry-run',$base) | ForEach-Object {Write-Host $_; "$_"})
+    if(($dryOut -join "`n") -notmatch 'SKIP (?:unrecognized launcher|argfile without proven consumer): fr\.vmparams'){throw 'dry run did not report skipped fr.vmparams'}
 
     foreach($n in $orig.Keys){AssertSame "$base/$n" $orig[$n]}
     if(@(Get-ChildItem -LiteralPath $base -Filter '*.bak-combatturbo-*').Count -ne 0){throw 'dry run left backups'}
     RunNative $java @('-jar',$installer,'--install',$base) | ForEach-Object {Write-Host $_}
 
     $flag='-javaagent:../mods/starsector-combat-turbo/agent/combat-turbo-agent.jar'
+    $payload=(Resolve-Path -LiteralPath "$base/mods/starsector-combat-turbo/agent/combat-turbo-agent.jar").Path
     foreach($n in $orig.Keys){
         $patched[$n]=[IO.File]::ReadAllBytes("$base/$n")
         $str=[Text.Encoding]::UTF8.GetString($patched[$n])
-        $expectedFlag=if($n.EndsWith('.bat',[StringComparison]::OrdinalIgnoreCase)){'"-javaagent:%~dp0mods/starsector-combat-turbo/agent/combat-turbo-agent.jar"'}else{$flag}
-        if(([regex]::Matches($str,[regex]::Escape($expectedFlag))).Count -ne 1 -or $str -notmatch ([regex]::Escape($expectedFlag)+' -(classpath|cp)\s')){throw "bad insertion: $n"}
+        if($n -eq 'starsector.exe'){
+            if([Convert]::ToBase64String($patched[$n]) -cne [Convert]::ToBase64String($orig[$n])){throw 'starsector.exe must stay unmodified'}
+            continue
+        }
+        if($n -eq 'fr.vmparams'){
+            if($str.Contains('combat-turbo-agent.jar')){throw 'unrecognized fr.vmparams must stay unmodified'}
+            continue
+        }
+        if($n.EndsWith('.bat',[StringComparison]::OrdinalIgnoreCase)){
+            $expectedFlag='"-javaagent:%~dp0mods/starsector-combat-turbo/agent/combat-turbo-agent.jar"'
+            if(([regex]::Matches($str,[regex]::Escape($expectedFlag))).Count -ne 1 -or $str -notmatch ([regex]::Escape($expectedFlag)+' -(classpath|cp)\s')){throw "bad insertion: $n"}
+        }elseif($n -eq 'vmparams'){
+            # B01: root vmparams is consumed by the native starsector.exe launcher, whose Java working directory is
+            # starsector-core. The token must be exactly the core-relative ../mods/... path and resolve to the payload
+            # from starsector-core only (no root-OR-core "either resolves" acceptance, no absolute-path token).
+            $m=[regex]::Match($str,'-javaagent:([^\s"]+?combat-turbo-agent\.jar)')
+            if(!$m.Success -or ([regex]::Matches($str,'-javaagent:')).Count -ne 1){throw "bad insertion: $n (no single -javaagent token)"}
+            $tok=$m.Value;$relPath=$m.Groups[1].Value
+            if($relPath -cne '../mods/starsector-combat-turbo/agent/combat-turbo-agent.jar'){throw "root vmparams token must be ../mods/... from the starsector.exe consumer cwd (starsector-core), got: $relPath"}
+            $fromCore=Join-Path "$base/starsector-core" $relPath
+            if(!(Test-Path -LiteralPath $fromCore) -or ((Resolve-Path -LiteralPath $fromCore).Path -ine $payload)){throw "root vmparams token does not resolve to the payload from starsector-core: $relPath"}
+            $fromRoot=Join-Path $base $relPath
+            if((Test-Path -LiteralPath $fromRoot) -and ((Resolve-Path -LiteralPath $fromRoot).Path -ieq $payload)){throw "root vmparams token also resolves from GAME_ROOT; ../mods must only be valid from starsector-core: $relPath"}
+            if($str -notmatch ([regex]::Escape($tok)+' -(classpath|cp)\s')){throw "bad insertion: $n (token not immediately before -classpath)"}
+        }else{
+            throw "unexpected launcher file: $n"
+        }
     }
     RunNative $java @('-jar',$installer,'--install',$base) | ForEach-Object {Write-Host $_}
 
     foreach($n in $orig.Keys){AssertSame "$base/$n" $patched[$n]}
     RunNative $java @('-jar',$installer,'--status',$base) | ForEach-Object {Write-Host $_}
 
-    if(@(Get-ChildItem -LiteralPath $base -Filter '*.bak-combatturbo-*').Count -ne 4){throw 'wrong backup count'}
+    if(@(Get-ChildItem -LiteralPath $base -Filter '*.bak-combatturbo-*').Count -ne 3){throw 'wrong backup count'}
     # Test the distributed Windows wrapper itself, including default root discovery.
     $mockMod="$base/mods/starsector-combat-turbo"
     Mk "$mockMod/installer"
@@ -214,11 +340,18 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
         & "$mockMod/uninstall.bat" --status
         if($LASTEXITCODE -ne 0){throw "uninstall.bat --status exited $LASTEXITCODE"}
     } finally {$env:PATH=$savedPath}
-    RunNative $java @('-jar',$installer,'--uninstall',$base) | ForEach-Object {Write-Host $_}
+    # v0.9.5 R03: the restored preimage of Miko_Rouge.bat still carries its own third-party -javaagent:other.jar
+    # (and root fr.vmparams carries -javaagent:faster.jar); a third-party agent alone is not a Combat Turbo residual,
+    # so a correct uninstall restores bytes exactly and exits 0 without any CT residual marker.
+    $unOut=@(& $java '-jar' $installer '--uninstall' $base 2>&1 | ForEach-Object {$s="$($_)"; Write-Host $s; $s})
+    $unRc=$LASTEXITCODE
+    $unText=$unOut -join "`n"
+    if($unRc -ne 0){throw "uninstall exited $unRc (expected 0: restored preimages carry only third-party -javaagent:other.jar / faster.jar)"}
+    if($unText -match 'RESTORED_PREIMAGE_WITH_EXISTING_TOKEN|REMAINING_JAVAAGENT'){throw 'uninstall reported a CT residual although only third-party agents remain in the restored preimages'}
 
     foreach($n in $orig.Keys){AssertSame "$base/$n" $orig[$n]}
-    if(@(Get-ChildItem -LiteralPath $base -Filter '*.bak-combatturbo-*').Count -ne 8){throw 'uninstall missing backup'}
-    Write-Output "PASS $name installer: 4 launchers, dry-run no writes, install twice, status, uninstall byte-identical, 8 backups"
+    if(@(Get-ChildItem -LiteralPath $base -Filter '*.bak-combatturbo-*').Count -ne 6){throw 'uninstall missing backup'}
+    Write-Output "PASS $name installer: native starsector.exe consumer + physical starsector-core (root vmparams token exactly ../mods/... and resolves only from starsector-core), Miko_Rouge/Miko_Silent root wrappers (%~dp0mods/...), 1 skipped fr.vmparams (untouched), starsector.exe untouched, dry-run no writes, install twice, status, uninstall byte-identical with exit 0 (third-party other.jar/faster.jar only, no RESTORED_PREIMAGE_WITH_EXISTING_TOKEN/REMAINING_JAVAAGENT), 6 backups"
 }
 $gateFailures=@()
 if($benchTargetMiss.Count){$gateFailures+=("Wave 4 AI test failed (includes 3x scheduler gate): "+($benchTargetMiss -join ", "))}
@@ -228,6 +361,12 @@ if($entityBitBlocked.Count){$gateFailures+= ("Release gate blocked on "+($entity
 Write-Output 'Both JVM regression suites finished.'
 if($gateFailures.Count){throw ($gateFailures -join '; ')}
 Write-Output 'ALL TESTS PASSED (2/2 runtimes)'
+} 6>&1 | ForEach-Object {
+    # Count emitted PASS records directly, independent of host/transcript flushing.
+    foreach($line in ([string]$_ -split '\r?\n')){if($line -cmatch '^PASS '){$passCount++}}
+    if($_ -is [System.Management.Automation.InformationRecord]){Write-Host $_.MessageData}
+    else{Write-Output $_}
+}
 } finally {Stop-Transcript | Out-Null}
 } finally {Pop-Location}
 } finally {
@@ -236,3 +375,15 @@ Write-Output 'ALL TESTS PASSED (2/2 runtimes)'
     $env:TMPDIR=$savedTMPDIR
     $env:JAVA_TOOL_OPTIONS=$savedJavaOptions
 }
+# Publish the receipt only after all gates and cleanup complete.
+if($passCount -lt 1){throw 'no PASS records captured'}
+$jarHashes=[ordered]@{}
+foreach($rel in @('agent/combat-turbo-agent.jar','jars/combat-turbo-mod.jar','installer/combat-turbo-installer.jar')){
+    $jarHashes[$rel]=(Get-FileHash -LiteralPath (Join-Path $dist $rel) -Algorithm SHA256).Hash
+}
+$receipt=[ordered]@{exitCode=0;status='ALL TESTS PASSED (2/2 runtimes)';passCount=$passCount;jarHashes=$jarHashes;timestampUtc=[DateTime]::UtcNow.ToString('o')}
+$tmpResult=$resultPath+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+try{
+    [IO.File]::WriteAllText($tmpResult,($receipt | ConvertTo-Json -Depth 4),[Text.UTF8Encoding]::new($false))
+    [IO.File]::Move($tmpResult,$resultPath)
+}finally{if(Test-Path -LiteralPath $tmpResult){Remove-Item -LiteralPath $tmpResult -Force}}

@@ -34,6 +34,41 @@ public final class FastGridState {
         if ((long) width * height > Integer.MAX_VALUE) throw new OutOfMemoryError("cell count");
         this.width=width; this.height=height;
     }
+    /** Shared result for a valid rectangle with no occupied cells. */
+    public static final Object[][] EMPTY_RECT = new Object[0][];
+    public int width() { return width; }
+    public int height() { return height; }
+
+    /**
+     * Copy per-cell occupants, preserving insertion order and duplicates.
+     * Returns null outside the frozen AI phase or for malformed bounds.
+     * The batch owner keeps the grid frozen until its workers finish.
+     */
+    public Object[][] copyRectCells(int lx0, int ly0, int nx, int ny) {
+        if (!readOnlyAiPhase()) return null; // Acquire the owner's structural writes.
+        if (lx0 < 0 || ly0 < 0 || nx < 0 || ny < 0 ||
+                (long) lx0 + nx > width || (long) ly0 + ny > height) return null;
+        if (nx == 0 || ny == 0 || head == null) return EMPTY_RECT;
+        Object[][] cells = null;
+        for (int x = 0; x < nx; x++) {
+            int cx = lx0 + x;
+            if (colCount[cx] == 0) continue;
+            int base = cx * height + ly0;
+            for (int y = 0; y < ny; y++) {
+                int first = head[base + y];
+                if (first == 0) continue;
+                if (cells == null) cells = new Object[nx * ny][];
+                int n = 0;
+                for (int p = first; p != 0; p = next[p]) n++;
+                Object[] copy = new Object[n];
+                int i = 0;
+                for (int p = first; p != 0; p = next[p]) copy[i++] = obj[p];
+                cells[x * ny + y] = copy;
+            }
+        }
+        return cells == null ? EMPTY_RECT : cells;
+    }
+
     private void initCells(){
         int[] h=new int[width*height], t=new int[h.length], columns=new int[width], links=new int[64];
         Object[] values=new Object[64];

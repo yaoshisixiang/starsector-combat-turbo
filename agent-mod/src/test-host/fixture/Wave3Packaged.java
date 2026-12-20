@@ -12,6 +12,10 @@ public final class Wave3Packaged {
     static final String[] targets={"entities/Ship","entities/Ship","ai/ooOO","ai/D","CombatFleetManager","ai/attack/AttackAIModule"};
     static void ok(boolean b,String note){if(!b)throw new AssertionError(note+" "+TurboRuntime.snapshot());}
     public static void main(String...args)throws Exception{
+        // Track B applies to ai/D and ai/ooOO too; this fixture isolates the six Wave 3/0.5.0 switches.
+        String savedGroup=System.getProperty("combatturbo.patch.fighter-ai");
+        System.setProperty("combatturbo.patch.fighter-ai","false");
+        try{
         var loader=ClassLoader.getSystemClassLoader();if(VersionProfile.detect(loader).isRc10())targets[2]="ai/Object";
         var stat=new Object(){ClassFileTransformer transformer;}; var inst=(Instrumentation)Proxy.newProxyInstance(loader,new Class[]{Instrumentation.class},(p,m,a)->{
             String mn=m.getName();
@@ -24,7 +28,7 @@ public final class Wave3Packaged {
         try(var jar=new JarFile(Path.of(args[0],"starfarer_obf.jar").toFile())){
             for(int mask=0;mask<4;mask++){
                 for(int i=0;i<ids.length;i++)System.setProperty("combatturbo.patch."+ids[i],""+(i<2?(mask&(1<<i))!=0:mask==3));
-                stat.transformer=null;AgentMain.premain(cfg.toString(),inst);ok(stat.transformer!=null,"no transformer");
+                stat.transformer=null;io.combatturbo.agent.TestSupport.resetForTests();AgentMain.premain(cfg.toString(),inst);ok(stat.transformer!=null,"no transformer");
                 var visited=new HashSet<String>();for(int i=0;i<ids.length;i++){
                     var target=PREFIX+targets[i];if(!visited.add(target))continue;
                     byte[] raw;try(var in=jar.getInputStream(jar.getEntry(target+".class"))){raw=in.readAllBytes();}
@@ -46,5 +50,9 @@ public final class Wave3Packaged {
             }
         }
         System.out.println("PASS packaged AgentMain + shaded transformer: all six targets/switches, four Ship A/B configurations, ownership idempotence; host ASM isolated; no game defined");
+        }finally{
+            if(savedGroup==null)System.clearProperty("combatturbo.patch.fighter-ai");
+            else System.setProperty("combatturbo.patch.fighter-ai",savedGroup);
+        }
     }
 }

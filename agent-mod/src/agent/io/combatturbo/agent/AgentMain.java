@@ -4,6 +4,20 @@ import java.nio.file.*;
 import java.util.*;
 public final class AgentMain {
     public static void premain(String options,Instrumentation inst){
+        try{
+            if(!CombatTurboPremain.guardPremain(options,inst))return;
+        }catch(Throwable failure){
+            CombatTurboPremain.reportGuardFailure(options,failure);
+            return;
+        }
+        runPremain(options,inst);
+    }
+    static void resetForTests(){
+        CombatTurboPremain.resetForTests();
+        TurboRuntime.resetForTests();
+        io.combatturbo.agent.ai.Wave4Ai.resetForTests();
+    }
+    static void runPremain(String options,Instrumentation inst){
         try {
             Path root=Paths.get(AgentMain.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParent().getParent();
             // Explicit paths are absolute or relative to the launcher JVM's working directory.
@@ -18,8 +32,10 @@ public final class AgentMain {
                 "requested; worker execution requires runtime admission and active guards":"not requested; owner-only execution"));
             boolean strictCflh=CflhNameVerifierProbe.isStrict(inst);
             System.setProperty("io.combatturbo.cflhStrictDotted",Boolean.toString(strictCflh));
+            TurboRuntime.logAlways("CflhNameVerifierProbe: strict="+strictCflh+" java="+Runtime.version().feature()
+                +" vendor="+System.getProperty("java.vendor","unknown"));
             if(strictCflh){
-                TurboRuntime.log(java.util.logging.Level.WARNING,"JVM enforces strict ClassFileLoadHook name verification (Java "+Runtime.version().feature()+"): obfuscated core classes with dotted member names will be skipped safely to prevent ClassFormatError. Use Java 17 / 21 / 23 / 24 for all 31 patches.");
+                TurboRuntime.log(java.util.logging.Level.WARNING,"JVM enforces strict ClassFileLoadHook name verification (Java "+Runtime.version().feature()+"): Combat Turbo will reject its own edits that introduce or retain dotted member names in transformed classes (skip/fall back under strict CFLH to prevent ClassFormatError). This does not control external transformers or game classes. Use Java 17 / 21 / 23 / 24 for all 35 patches.");
             }
             var engine=new PatchEngine(c,patches(workersRequested),strictCflh);
             System.setProperty("io.combatturbo.enabled",Boolean.toString(c.bool("enabled",true)));
@@ -29,15 +45,20 @@ public final class AgentMain {
             System.setProperty("io.combatturbo.ai.paused",Boolean.toString(io.combatturbo.agent.ai.ParallelAiRuntime.isLivePaused()));
             System.setProperty("io.combatturbo.ai.trippedCount",Integer.toString(io.combatturbo.agent.ai.ParallelAiRuntime.trippedCount()));
             System.setProperty("io.combatturbo.ai.lastTrip","");
+            CombatTurboPremain.logStartupSummary(root);
             inst.addTransformer(engine,true);
             System.clearProperty("io.combatturbo.inactiveReason");
             String ver=AgentMain.class.getPackage().getImplementationVersion();
             if(ver!=null&&!ver.isBlank())System.setProperty("io.combatturbo.version",ver);
             System.setProperty("io.combatturbo.active","true");
-        } catch(Throwable failure){System.setProperty("io.combatturbo.inactiveReason",failure.toString());System.err.println("[combat-turbo] Agent inactive, original code retained: "+failure);}
+        } catch(Throwable failure){
+            System.setProperty("io.combatturbo.inactiveReason",failure.toString());
+            System.err.println("[combat-turbo] Agent inactive, original code retained: "+failure);
+            try{TurboRuntime.log(java.util.logging.Level.SEVERE,"Agent inactive, original code retained: "+failure);}catch(Throwable ignored){}
+        }
     }
     static List<CombatPatch> patches(boolean workerSafe){
-        var patches=new ArrayList<CombatPatch>(List.of(new DemoTimingPatch(),new CollisionGridPatch(),new ListenerRangeFastpathPatch(),new ShipAdvanceEmptyModulesGuardPatch(),new ShipAdvanceCommandsFastpathPatch(),new AiIncomingThreatNoCopyPatch(),new AiThreatEvalFastloopPatch(),new FleetManagerDeployedIndexPatch(workerSafe),new AttackAIFastpathPatch(),new ObjectRepositoryGetListCachePatch(workerSafe),new FogOfWarRevealPatch(),new CombatEngineFogCachePatch(),new DamageColorCachePatch(),new EntitiesANoBoxingPatch(),new TaskManagerReadonlyViewPatch()));
+        var patches=new ArrayList<CombatPatch>(List.of(new DemoTimingPatch(),new CollisionGridPatch(),new ListenerRangeFastpathPatch(),new ShipAdvanceEmptyModulesGuardPatch(),new ShipAdvanceCommandsFastpathPatch(),new AiIncomingThreatNoCopyPatch(),new AiThreatEvalFastloopPatch(),new FleetManagerDeployedIndexPatch(workerSafe),new AttackAIFastpathPatch(),new ObjectRepositoryGetListCachePatch(workerSafe),new FogOfWarRevealPatch(),new CombatEngineFogCachePatch(),new DamageColorCachePatch(),new EntitiesANoBoxingPatch(),new TaskManagerReadonlyViewPatch(),new FighterAiTargetWingFastpathPatch(),new FighterAiReturningRaceGuardPatch(),new ThreatShipSnapshotPatch(),new FighterMissileSquadCachePatch()));
         patches.addAll(Wave3Tess.patches());
         patches.addAll(io.combatturbo.agent.ai.Wave4Ai.patches());
         patches.addAll(io.combatturbo.agent.campaign.Wave4Campaign.patches());

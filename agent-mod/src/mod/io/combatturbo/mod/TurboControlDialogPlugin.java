@@ -71,7 +71,6 @@ final class TurboControlDialogPlugin implements InteractionDialogPlugin {
         private ButtonAPI chkCombat;
         private ButtonAPI chkCampaign;
         private ButtonAPI chkDiag;
-        private ButtonAPI chkExp;
 
         private TurboStateBridge.UserPrefs draftPrefs;
         private String feedbackMsg = "";
@@ -121,8 +120,7 @@ final class TurboControlDialogPlugin implements InteractionDialogPlugin {
                 chkAi.isChecked(),
                 chkCombat.isChecked(),
                 chkCampaign.isChecked(),
-                chkDiag.isChecked(),
-                chkExp.isChecked()
+                chkDiag.isChecked()
             );
         }
 
@@ -263,13 +261,8 @@ final class TurboControlDialogPlugin implements InteractionDialogPlugin {
             );
             chkDiag = addOption(
                 scrollEl, chkW, draftPrefs.diagnosticsEnabled, "OPT_DIAG",
-                cjk ? "诊断遥测与 Mod 耗时分析（默认关闭）" : "Diagnostics Telemetry & Mod Profiler (default off)",
-                cjk ? "启用 method-timing、telemetry 与 mod-profiler；仅在排查性能时建议打开。" : "Enables method-timing, telemetry, and mod-profiler; intended for troubleshooting."
-            );
-            chkExp = addOption(
-                scrollEl, chkW, draftPrefs.experimentalEnabled, "OPT_EXP",
-                cjk ? "实验性可选优化组（默认关闭）" : "Experimental Optional Patches (default off)",
-                cjk ? "启用大地图可选缓存及 Wave 5 渲染批处理（渲染批处理仅限 0.98a-RC8）。" : "Optional campaign caches and Wave 5 render batching (render batching is 0.98a-RC8 only)."
+                cjk ? "Mod 性能剖析器（仅 0.98a-RC8，默认关闭）" : "Mod Profiler (0.98a-RC8 only, default OFF)",
+                cjk ? "启用 Mod 耗时剖析器；0.98.5a 会安全跳过，仅 0.98a-RC8 生效。" : "Enables the Mod profiler; safely skipped on 0.98.5a, active on 0.98a-RC8 only."
             );
 
             root.addUIElement(scrollEl).inTL(10f, 44f);
