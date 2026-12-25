@@ -24,7 +24,7 @@ public final class Wave3Packaged {
             if(!mn.equals("addTransformer")||!Boolean.TRUE.equals(a[1]))throw new AssertionError(m);
             stat.transformer=(ClassFileTransformer)a[0];return null;
         });
-        Path cfg=Path.of(args[1],"wave3-packaged.properties");Files.writeString(cfg,"log.path=\nlog.level=OFF\n");
+        Path cfg=Path.of(args[1],"wave3-packaged.properties");Files.writeString(cfg,"log.path=\nlog.level=OFF\npatch.ai-fleet-strength-sets=false\npatch.ai-ship-shuttlepod-cache=false\npatch.ai-ship-weapon-summary=false\n");
         try(var jar=new JarFile(Path.of(args[0],"starfarer_obf.jar").toFile())){
             for(int mask=0;mask<4;mask++){
                 for(int i=0;i<ids.length;i++)System.setProperty("combatturbo.patch."+ids[i],""+(i<2?(mask&(1<<i))!=0:mask==3));

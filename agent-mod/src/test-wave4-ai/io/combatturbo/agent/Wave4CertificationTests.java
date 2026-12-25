@@ -42,7 +42,7 @@ public final class Wave4CertificationTests {
         ok(!Wave4Ai.certified(engine), "uncertified engine admitted on repeat evaluation");
         String text = Files.readString(log, StandardCharsets.UTF_8);
         ok(schedulerLines(text) == 1, "dedup: expected 1 Wave 4 line after two identical evaluations, got " + schedulerLines(text) + "\n" + text);
-        Pattern p = Pattern.compile("\\[combat-turbo\\] Wave 4 Dual-Lane scheduler: requested=true certified=false workers=\\d+ required_ok=0/16 reason=system_loader_unavailable");
+        Pattern p = Pattern.compile("\\[combat-turbo\\] Wave 4 Dual-Lane scheduler: requested=true certified=false workers=\\d+ required_ok=0/17 reason=system_loader_unavailable");
         ok(p.matcher(text).find(), "Wave 4 certification line mismatch:\n" + text);
 
         // Fail-closed production path with requested=true: begin/queue/finish with an uncertified engine must not
@@ -81,6 +81,6 @@ public final class Wave4CertificationTests {
         text = Files.readString(log, StandardCharsets.UTF_8);
         ok(!text.contains("certified=true"), "uncertified flow logged certified=true:\n" + text);
         System.out.println("PASS wave4 certification fail-closed: [combat-turbo] Wave 4 Dual-Lane scheduler: requested=true certified=false workers="
-            + CombatWorkerPool.configuredWorkers() + " required_ok=0/16 reason=system_loader_unavailable (dedup ok); unadmitted begin/queue/finish + direct Batch(4) ran 12 items serially on owner, 0 combat-turbo-ai worker threads");
+            + CombatWorkerPool.configuredWorkers() + " required_ok=0/17 reason=system_loader_unavailable (dedup ok); unadmitted begin/queue/finish + direct Batch(4) ran 12 items serially on owner, 0 combat-turbo-ai worker threads");
     }
 }

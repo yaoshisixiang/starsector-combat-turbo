@@ -50,7 +50,7 @@ foreach($jar in $jars){
     }
     Write-Output ("VERIFIED_DISTRIBUTION_JAR source="+$sourceMode+" jar="+$jar+" sha256="+$distHash)
 }
-$files=$jars+@('config/combat_turbo.properties','mod_info.json','README.md','LICENSE','CHANGELOG.md','install.bat','uninstall.bat','install.sh','THIRD-PARTY-ASM.txt')
+$files=$jars+@('config/combat_turbo.properties','mod_info.json','README.md','LICENSE','CHANGELOG.md','install.bat','tune.bat','uninstall.bat','install.sh','THIRD-PARTY-ASM.txt')
 $targets=[ordered]@{'0.98.5a'='0.98.5a-RC10';'0.98a'='0.98a-RC8'}
 $work=Join-Path $PSScriptRoot ('build/release-'+[guid]::NewGuid().ToString('N'))
 $expected=@{}
@@ -69,15 +69,15 @@ try {
     try {
         $reader=[IO.StreamReader]::new($agent.GetEntry('META-INF/MANIFEST.MF').Open())
         try {
-            if($reader.ReadToEnd() -notmatch '(?m)^Implementation-Version: 0\.9\.5\r?$'){
-                throw 'Build v0.9.5 before packaging'
+            if($reader.ReadToEnd() -notmatch '(?m)^Implementation-Version: 1\.0\.0\r?$'){
+                throw 'Build v1.0.0 before packaging'
             }
         } finally { $reader.Dispose() }
     } finally { $agent.Dispose() }
     foreach($code in $targets.Keys){
         $ver=$targets[$code]
         Set-TurboGameVersion (Join-Path $work "$rootName/mod_info.json") $ver
-        $temp=Join-Path $work "$rootName-0.9.5-$code.zip"
+        $temp=Join-Path $work "$rootName-1.0.0-$code.zip"
         # Explicit entry names keep ASCII-forward-slash ZIP paths even on .NET Framework.
         $writer=[IO.Compression.ZipFile]::Open($temp,[IO.Compression.ZipArchiveMode]::Create)
         try {
@@ -99,7 +99,7 @@ try {
                     if($file -eq 'mod_info.json'){
                         $reader=[IO.StreamReader]::new($stream)
                         try { $meta=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-                        if($meta.version -cne '0.9.5' -or $meta.gameVersion -cne $ver -or $meta.utility -isnot [string] -or $meta.utility -cne 'true'){
+                        if($meta.version -cne '1.0.0' -or $meta.gameVersion -cne $ver -or $meta.utility -isnot [string] -or $meta.utility -cne 'true'){
                             throw "ZIP metadata mismatch: $temp"
                         }
                     }elseif((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $expected[$file]){
@@ -111,12 +111,12 @@ try {
     }
     [void][IO.Directory]::CreateDirectory($Release)
     foreach($code in $targets.Keys){
-        $name="$rootName-0.9.5-$code.zip"
+        $name="$rootName-1.0.0-$code.zip"
         $dest=Join-Path $Release $name
         if(Test-Path -LiteralPath $dest){ throw "Frozen release already exists: $dest" }
     }
     foreach($code in $targets.Keys){
-        $name="$rootName-0.9.5-$code.zip"
+        $name="$rootName-1.0.0-$code.zip"
         $dest=Join-Path $Release $name
         Copy-Item -LiteralPath (Join-Path $work $name) -Destination $dest
         Get-FileHash -LiteralPath $dest -Algorithm SHA256

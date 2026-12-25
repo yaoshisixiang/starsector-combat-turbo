@@ -12,7 +12,18 @@ public final class Wave4Ai {
     private Wave4Ai(){}
     public static List<CombatPatch> patches(){
         var result=new ArrayList<CombatPatch>(SharedStatePatches.patches());
+        result.add(new EscortSnapshotPatch(false));
+        result.add(new EscortSnapshotPatch(true));
+        result.add(new ThreatMemoPatch());
+        result.add(new ShipWeaponSummaryPatch());
+        result.add(new ListenerManagerFastBitsPatch());
+        result.add(new ShipShuttlePodFastCachePatch());
+        result.add(new FlagSlotsPatch());
+        result.add(new DynamicFastPatch(DynamicFastPatch.D));
+        result.add(new DynamicFastPatch(DynamicFastPatch.F));
+        result.add(new WeaponTagPatch());
         result.add(new ParallelAiLoopPatch());
+        result.add(new DeferredSystemAiPatch());
         return List.copyOf(result);
     }
     /** Vanilla FighterAI optimizations; default ON and independently switchable via the fighter-ai group. */
@@ -37,7 +48,9 @@ public final class Wave4Ai {
             try{
                 // Force definition (not initialization) before certification, even for
                 // a battle that has not encountered any first-touch dynamic stat.
-                for(String name:List.of(CollectionGuardPatch.TIMEOUT,CollectionGuardPatch.DYNAMIC,BehaviorCommitPatch.target()))
+                VersionProfile profile=VersionProfile.detect(engine.getClassLoader());
+                if(profile==VersionProfile.UNKNOWN)return false;
+                for(String name:List.of(CollectionGuardPatch.TIMEOUT,CollectionGuardPatch.DYNAMIC,BehaviorCommitPatch.target(profile)))
                     Class.forName(name.replace('/','.'),false,engine.getClassLoader());
                 return true;
             }catch(ClassNotFoundException|LinkageError ex){return false;}
@@ -85,5 +98,5 @@ public final class Wave4Ai {
         return certified;
     }
     public static final String ADMISSION_STATUS=
-        "RC8/RC10 exact engine shape + 16 applied prerequisites, followed by per-actor/wing admission; not a proof of serial ordering";
+        "RC8/RC10 exact engine shape + 17 applied prerequisites (including wave4-ai-guard-ship-target), followed by per-actor/wing admission; not a proof of serial ordering";
 }

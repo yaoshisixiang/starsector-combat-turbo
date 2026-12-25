@@ -18,6 +18,7 @@ public final class TurboModPlugin extends BaseModPlugin {
                 }
                 log.warning(msg);
                 try{Global.getLogger(TurboModPlugin.class).warn(msg);}catch(RuntimeException|LinkageError ignored){}
+                runSafeSelfTest(log);
                 return;
             }
             String version=System.getProperty("io.combatturbo.version","");
@@ -26,13 +27,28 @@ public final class TurboModPlugin extends BaseModPlugin {
             log.info(s);
             try{Global.getLogger(TurboModPlugin.class).info(s);}catch(RuntimeException|LinkageError ignored){}
             String summary=System.getProperty("io.combatturbo.patchSummary",
-                "Patch summary: applied=0 disabled=0 skipped_structural=0 failed_verify=0 required_ok=0/16");
+                "Patch summary: applied=0 disabled=0 skipped_structural=0 failed_verify=0 required_ok=0/17");
             log.info(summary);
             try{Global.getLogger(TurboModPlugin.class).info(summary);}catch(RuntimeException|LinkageError ignored){}
+            runSafeSelfTest(log);
         } catch(RuntimeException|LinkageError e){
             String msg="Agent status unavailable; continuing: "+e;
             log.warning(msg);
             try{Global.getLogger(TurboModPlugin.class).warn(msg);}catch(RuntimeException|LinkageError ignored){}
+        }
+    }
+
+    private static void runSafeSelfTest(Logger log){
+        try{
+            long t0=System.nanoTime();
+            TurboHullSuppressor.ScanSummary scan=TurboHullSuppressor.runStartupSelfTest();
+            long ms=(System.nanoTime()-t0)/1_000_000L;
+            String msg="Combat Turbo startup hull self-test ("+ms+" ms): green="+scan.greenCount
+                +" yellow="+scan.yellowCount+" red="+scan.redCount;
+            log.info(msg);
+            try{Global.getLogger(TurboModPlugin.class).info(msg);}catch(RuntimeException|LinkageError ignored){}
+        }catch(Throwable e){
+            try{Global.getLogger(TurboModPlugin.class).warn("Combat Turbo startup hull self-test skipped: "+e);}catch(RuntimeException|LinkageError ignored){}
         }
     }
 
@@ -43,6 +59,18 @@ public final class TurboModPlugin extends BaseModPlugin {
             }
         }catch(RuntimeException|LinkageError e){
             try{Global.getLogger(TurboModPlugin.class).warn("Combat Turbo hotkey listener unavailable: "+e);}catch(RuntimeException|LinkageError ignored){}
+        }
+        try{
+            TurboStateBridge.DiagPrefs dp=TurboStateBridge.loadDiagPrefs();
+            TurboHullSuppressor.ScanSummary scan=TurboHullSuppressor.scanAllHulls(
+                TurboStateBridge.readErrorHulls(), TurboStateBridge.isCjk());
+            int suppressed=TurboHullSuppressor.applySuppressionToSector(dp.suppressedHulls, scan.entries);
+            if(suppressed>0){
+                try{Global.getLogger(TurboModPlugin.class).info(
+                    "Combat Turbo in-memory spawn suppression active: "+suppressed+" hull(s) hidden from faction pools");}catch(RuntimeException|LinkageError ignored){}
+            }
+        }catch(Throwable e){
+            try{Global.getLogger(TurboModPlugin.class).warn("Combat Turbo suppression apply skipped: "+e);}catch(RuntimeException|LinkageError ignored){}
         }
     }
 }

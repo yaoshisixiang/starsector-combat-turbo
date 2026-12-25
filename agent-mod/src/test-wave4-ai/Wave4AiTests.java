@@ -13,12 +13,14 @@ public final class Wave4AiTests {
         Path work=Path.of(args[1]);
         if(!Files.isDirectory(work))throw new IllegalArgumentException("missing fixture workspace "+work);
         var patches=Wave4Ai.patches();
-        if(patches.stream().noneMatch(p->p.id().equals("wave4-ai-parallel-loop"))||patches.stream().anyMatch(CombatPatch::defaultEnabled)
+        if(patches.stream().noneMatch(p->p.id().equals("wave4-ai-parallel-loop"))||patches.stream().anyMatch(p->p.defaultEnabled()!=p.id().startsWith("ai-"))||patches.stream().filter(CombatPatch::defaultEnabled).count()!=10
             ||patches.stream().map(CombatPatch::id).distinct().count()!=patches.size())throw new AssertionError("Wave4 patch manifest");
         RuntimeFixtureTests.run(work);
         GridPoolTests.run();
         VanillaSharedStateTests.run();
         VanillaAdmissionTests.run();
+        ListenerManagerFastBitsTests.run();
+        ShipShuttlePodFastCacheTests.run();
         if(Wave4Ai.reviewedContractCount()==0)throw new AssertionError("BLOCK no reviewed frame shape");
         double ratio=VanillaAiSchedulerTests.run();
         if(!(ratio>=3.0))throw new AssertionError("BLOCK synthetic scheduler median below 3x: "+ratio);

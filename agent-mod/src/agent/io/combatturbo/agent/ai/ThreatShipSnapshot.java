@@ -217,6 +217,97 @@ public final class ThreatShipSnapshot {
     final int[] unplaced;
     final OwnerGrid[] grids;
 
+    // Snapshot-owned only (never a worker ThreadLocal). Evicting a row cannot
+    // invalidate any live list. Rows have no back-reference to the snapshot.
+    private static final int CACHE_SLOTS=256, MAX_ROW=4096;
+    private final java.util.concurrent.atomic.AtomicReferenceArray<Row> rows=
+        new java.util.concurrent.atomic.AtomicReferenceArray<>(CACHE_SLOTS);
+    private record Row(int x0,int x1,int y0,int y1,int owner,boolean all,Hits hits){
+        boolean matches(int a,int b,int c,int d,int w,boolean own){
+            return all==own&&owner==w&&x0==a&&x1==b&&y0==c&&y1==d;
+        }
+    }
+    // A whole-side complement stores only that owner's occupied words if sparse.
+    // O(n) total index space, even when every ship has its own non-stock owner.
+    private static final class Hits {
+        final Object[] ships;final long[] bits;final int[] wordIds;final boolean inverse;final int count,words;
+        Hits(Object[] ships,long[] bits,int[] ids,boolean inverse,int count){
+            this.ships=ships;this.bits=bits;wordIds=ids;this.inverse=inverse;this.count=count;words=(ships.length+63)>>>6;
+        }
+        long word(int w){
+            long b=0;
+            if(wordIds!=null){int j=Arrays.binarySearch(wordIds,w);if(j>=0)b=bits[j];}
+            else if(bits.length!=0)b=bits[w];
+            if(!inverse)return b;
+            long mask=w==words-1&&((ships.length&63)!=0)?(1L<<(ships.length&63))-1:-1L;
+            return ~b&mask;
+        }
+        Object get(int i){
+            Objects.checkIndex(i,count);
+            if(count==ships.length)return ships[i];
+            for(int w=0;w<words;w++){long b=word(w);int n=Long.bitCount(b);
+                if(i>=n){i-=n;continue;}while(i-->0)b&=b-1;
+                return ships[(w<<6)+Long.numberOfTrailingZeros(b)];
+            }throw new AssertionError();
+        }
+        ArrayList<Object> copy(){
+            var out=new ArrayList<Object>(count);
+            for(int w=0;w<words;w++)for(long b=word(w);b!=0;b&=b-1)out.add(ships[(w<<6)+Long.numberOfTrailingZeros(b)]);
+            return out;
+        }
+        List<Object> view(){return count>MAX_ROW?copy():new CandidateList(this);}
+    }
+    private static final Hits EMPTY_HITS=new Hits(new Object[0],new long[0],null,false,0);
+    private static final class CandidateList extends java.util.AbstractList<Object> implements java.util.RandomAccess {
+        private Hits row;private ArrayList<Object> mutable;
+        CandidateList(Hits row){this.row=row;}
+        public int size(){return row!=null?row.count:mutable.size();}
+        public Object get(int i){return row!=null?row.get(i):mutable.get(i);}
+        private ArrayList<Object> writable(){if(row!=null){mutable=row.copy();row=null;}return mutable;}
+        public Object set(int i,Object o){return writable().set(i,o);}
+        public void add(int i,Object o){writable().add(i,o);modCount++;}
+        public Object remove(int i){Object o=writable().remove(i);modCount++;return o;}
+        public void clear(){if(row!=null){mutable=new ArrayList<>();row=null;}else mutable.clear();modCount++;}
+        // Never recycle a caller's view. Nonstructural set() may convert it mid-iteration.
+        @Override public java.util.Iterator<Object> iterator(){
+            return new java.util.Iterator<>(){
+                int pos,last=-1,expected=modCount,w=-1;long b;
+                public boolean hasNext(){return pos<size();}
+                public Object next(){
+                    if(expected!=modCount)throw new java.util.ConcurrentModificationException();
+                    if(!hasNext())throw new java.util.NoSuchElementException();
+                    last=pos++;
+                    if(row==null)return mutable.get(last);
+                    while(b==0)b=row.word(++w);
+                    int i=(w<<6)+Long.numberOfTrailingZeros(b);b&=b-1;return row.ships[i];
+                }
+                public void remove(){
+                    if(expected!=modCount)throw new java.util.ConcurrentModificationException();
+                    if(last<0)throw new IllegalStateException();
+                    CandidateList.this.remove(last);pos=last;last=-1;expected=modCount;
+                }
+            };
+        }
+    }
+    private static final class Box {
+        int x0=Integer.MAX_VALUE,x1=Integer.MIN_VALUE,y0=Integer.MAX_VALUE,y1=Integer.MIN_VALUE;
+        void union(Box b){x0=Math.min(x0,b.x0);x1=Math.max(x1,b.x1);y0=Math.min(y0,b.y0);y1=Math.max(y1,b.y1);}
+        boolean covered(int a,int b,int c,int d){return a<=x0&&b>=x1&&c<=y0&&d>=y1;}
+    }
+    private static final class Side {
+        final int owner;int count,words,last=-1;long[] mask;int[] ids;
+        final Box own=new Box(),others=new Box(); Hits hits;
+        Side(int o){owner=o;}
+    }
+    private final Box global=new Box();private final Side[] sideTable;private final Hits allShips;
+    private static int slot(int owner,int mask){int h=owner*0x9e3779b9;return (h^(h>>>16))&mask;}
+    private Side side(int owner){int m=sideTable.length-1,i=slot(owner,m);Side s;
+        while((s=sideTable[i])!=null&&s.owner!=owner)i=(i+1)&m;return s;}
+    private static int rowSlot(int x0,int x1,int y0,int y1,int w,boolean all){
+        int h=x0*0x9e3779b1+x1*0x85ebca6b+y0*0xc2b2ae35+y1*0x27d4eb2f+w+(all?1:0);
+        return (h^(h>>>16))&(CACHE_SLOTS-1);
+    }
+
     /** Flat CSR grid for one owner: row-major [minCx..maxCx] x [minCy..maxCy]. */
     static final class OwnerGrid {
         final int owner;
@@ -363,6 +454,29 @@ public final class ThreatShipSnapshot {
 
         this.unplaced=Arrays.copyOf(unplacedOrdinals,unplacedCount);
         this.grids=outGrids.toArray(new OwnerGrid[0]);
+        var ownerMap=new HashMap<Integer,Side>();
+        for(int i=0;i<n;i++){Side side=ownerMap.computeIfAbsent(owners[i],Side::new);side.count++;
+            if(side.last!=(i>>>6)){side.last=i>>>6;side.words++;}}
+        Side[] sides=ownerMap.values().toArray(new Side[0]);int cap=2;
+        while(cap<2L*sides.length)cap=Math.multiplyExact(cap,2);
+        sideTable=new Side[cap];int words=(n+63)>>>6;
+        for(Side side:sides){
+            int at=slot(side.owner,cap-1);while(sideTable[at]!=null)at=(at+1)&(cap-1);sideTable[at]=side;
+            boolean sparse=side.words<words/2;
+            side.mask=new long[sparse?side.words:words];if(sparse)side.ids=new int[side.words];
+            side.last=-1;side.words=0;
+            side.hits=side.count==n?EMPTY_HITS:new Hits(ships,side.mask,side.ids,true,n-side.count);
+        }
+        for(int i=0;i<n;i++){
+            Side side=side(owners[i]);int w=i>>>6;
+            if(side.ids!=null){if(side.last!=w){side.last=w;side.ids[side.words++]=w;}w=side.words-1;}
+            side.mask[w]|=1L<<i;
+        }
+        for(OwnerGrid g:grids){Box box=side(g.owner).own;
+            box.x0=g.minCx;box.x1=g.minCx+g.width-1;box.y0=g.minCy;box.y1=g.minCy+g.height-1;}
+        for(Side side:sides){side.others.union(global);global.union(side.own);}
+        Box suffix=new Box();for(int i=sides.length-1;i>=0;i--){sides[i].others.union(suffix);suffix.union(sides[i].own);}
+        allShips=n==0?EMPTY_HITS:new Hits(ships,EMPTY_HITS.bits,null,true,n);
     }
 
     private static int median(int[] values,int length){
@@ -459,7 +573,7 @@ public final class ThreatShipSnapshot {
             if(!WaveContext.isWave1() || snapshot==null || repo==null || repo!=snapshot.repo
                     || !isEnabled(repo.getClass().getClassLoader()) || !isStockRepo(snapshot,repo)
                     || center==null || Float.isNaN(radius) || radius<0 || radius>MAX_RADIUS)return null;
-            return candidates(snapshot,center,radius,ownOwner,includeOwnOwner);
+            return candidates(snapshot,center,radius,ownOwner,includeOwnOwner,true);
         }catch(Throwable failure){return null;}
     }
 
@@ -476,7 +590,7 @@ public final class ThreatShipSnapshot {
     public static void setStampForTest(int value){MARKS.get().stamp=value;}
 
     private static List<Object> candidates(ThreatShipSnapshot snapshot,Object center,float radius,int ownOwner,
-            boolean includeOwnOwner){
+            boolean includeOwnOwner,boolean live){
         if(snapshot==null || center==null || Float.isNaN(radius) || radius<0 || radius>MAX_RADIUS)return null;
         float x,y;
         try{
@@ -497,6 +611,25 @@ public final class ThreatShipSnapshot {
         int cy0=cell((double)y-(double)radius)-1, cy1=cell((double)y+(double)radius)+1;
         long width=(long)cx1-cx0+1, height=(long)cy1-cy0+1;
         if(width<=0 || height<=0 || width*height>MAX_CELLS)return null;
+
+        int ownerKey=includeOwnOwner?0:ownOwner;
+        Side excluded=includeOwnOwner?null:snapshot.side(ownOwner);
+        Box eligible=excluded==null?snapshot.global:excluded.others;
+        if(eligible.covered(cx0,cx1,cy0,cy1))return (excluded==null?snapshot.allShips:excluded.hits).view();
+        cx0=Math.max(cx0,eligible.x0);cx1=Math.min(cx1,eligible.x1);
+        cy0=Math.max(cy0,eligible.y0);cy1=Math.min(cy1,eligible.y1);
+        if(cx0>cx1||cy0>cy1){
+            // All disjoint rectangles contain only eligible unplaced entries.
+            if(snapshot.unplaced.length==0)return EMPTY_HITS.view();
+            cx0=cy0=1;cx1=cy1=0;
+        }
+        int slot=0;
+        if(live){
+            slot=rowSlot(cx0,cx1,cy0,cy1,ownerKey,includeOwnOwner);
+            Row row=snapshot.rows.get(slot);
+            if(row!=null&&row.matches(cx0,cx1,cy0,cy1,ownerKey,includeOwnOwner))
+                return row.hits.view();
+        }
 
         int n=snapshot.ships.length;
         Marks marks=MARKS.get();
@@ -540,11 +673,16 @@ public final class ThreatShipSnapshot {
         for(int ordinal:snapshot.unplaced){
             if(includeOwnOwner || snapshot.owners[ordinal]!=ownOwner)stamp[ordinal]=current;
         }
-        ArrayList<Object> out=new ArrayList<>();
-        for(int i=0;i<n;i++){
-            if(stamp[i]==current && (includeOwnOwner || snapshot.owners[i]!=ownOwner))out.add(snapshot.ships[i]);
+        // Both marking loops above already applied the owner filter.
+        long[] bits=null;int count=0;
+        for(int i=0;i<n;i++)if(stamp[i]==current){
+            if(bits==null)bits=new long[(n+63)>>>6];
+            bits[i>>>6]|=1L<<i;count++;
         }
-        return out;
+        if(count==0)return EMPTY_HITS.view();
+        Hits hits=new Hits(snapshot.ships,bits,null,false,count);
+        if(live&&count<=MAX_ROW)snapshot.rows.set(slot,new Row(cx0,cx1,cy0,cy1,ownerKey,includeOwnOwner,hits));
+        return hits.view();
     }
 
     /** Test hook: build a snapshot with repo=null and the current epoch. */
@@ -569,7 +707,7 @@ public final class ThreatShipSnapshot {
     public static List<Object> querySnapshot(ThreatShipSnapshot snapshot,Object center,float radius,int ownOwner,
             boolean includeOwnOwner){
         try{
-            List<Object> out=candidates(snapshot,center,radius,ownOwner,includeOwnOwner);
+            List<Object> out=candidates(snapshot,center,radius,ownOwner,includeOwnOwner,false);
             return out==null?Collections.emptyList():out;
         }catch(Throwable failure){
             return Collections.emptyList();

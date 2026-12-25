@@ -7,7 +7,7 @@ public final class CampaignPatchHarness{
  public static Map<String,byte[]> real(Path core)throws Exception{
  var all=Wave4Campaign.patches();
  boolean rc10=VersionProfile.detect(ClassLoader.getSystemClassLoader()).isRc10();
- var unported=Set.of("campaign-reach-economy-cache","campaign-fleet-broadphase","mod-profiler");
+ var unported=Set.of("mod-profiler");
  var patches=all.stream().filter(p->!rc10||!unported.contains(p.id())).toList();Map<String,byte[]> originals=new TreeMap<>();
  for(String name:List.of("starfarer_obf.jar","starfarer.api.jar","fs.common_obf.jar"))try(var z=new ZipFile(core.resolve(name).toFile())){
   var en=z.entries();while(en.hasMoreElements()){var e=en.nextElement();String n=e.getName();if(!n.endsWith(".class"))continue;String o=n.substring(0,n.length()-6);

@@ -80,6 +80,8 @@ public final class VanillaSharedStateTests {
         profiler(loader,transformed.get(PROF));
         oo0oWrapper(transformed.get(SCRATCH));
         boundsClone(parent);
+        P0bGeometryTests.geometry(parent);
+        P0bGeometryTests.fleet(parent);
     }
 
 
@@ -543,6 +545,3 @@ public final class VanillaSharedStateTests {
         System.out.println("PASS actual transformed game MutableStat/StatBonus: 8 concurrent threads x 500 dirty generations x 16 reads, raw float bits equal to stock");
     }
 }
-
-
-

@@ -32,10 +32,10 @@ import io.combatturbo.shaded.org.objectweb.asm.ClassWriter;
 import io.combatturbo.shaded.org.objectweb.asm.MethodVisitor;
 import io.combatturbo.shaded.org.objectweb.asm.Opcodes;
 
-/** v0.9.5 premain entry tests: duplicate load, StarCore-first/CT-first, SSOptimizer, startup summary and probe lines. */
+/** v0.9.6 premain entry tests: duplicate load, StarCore-first/CT-first, SSOptimizer, startup summary and probe lines. */
 public final class PremainCases {
     static final String DUP_LINE = "[combat-turbo] ERROR code=duplicate Combat Turbo agent is already loaded in this JVM";
-    static final Pattern STARTUP = Pattern.compile("Startup summary: Combat Turbo 0\\.9\\.5 java=\\d+ vendor=.+? \\| co-loaded agents=\\[[^\\]]*\\] mods=(?:not-located|\\[[^\\]]*\\]) clues=\\[[^\\]]*\\]");
+    static final Pattern STARTUP = Pattern.compile("Startup summary: Combat Turbo 1\\.0\\.0 java=\\d+ vendor=.+? \\| co-loaded agents=\\[[^\\]]*\\] mods=(?:not-located|\\[[^\\]]*\\]) clues=\\[[^\\]]*\\]");
     static final Pattern PROBE = Pattern.compile("CflhNameVerifierProbe: strict=true java=\\d+ vendor=.+");
     static final Pattern COEXIST = Pattern.compile("co-loaded agents=\\[([^\\]]*)\\] mods=(?:not-located|\\[[^\\]]*\\]) clues=\\[([^\\]]*)\\]");
 
@@ -113,7 +113,7 @@ public final class PremainCases {
         return out;
     }
     static String startupLine(String text) {
-        return text.lines().filter(l -> l.startsWith("Startup summary: Combat Turbo 0.9.5")).findFirst().orElse("");
+        return text.lines().filter(l -> l.startsWith("Startup summary: Combat Turbo 1.0.0")).findFirst().orElse("");
     }
 
     static byte[] peerClassBytes() {
@@ -236,10 +236,10 @@ public final class PremainCases {
             String text = read(log), all = p.out + "\n" + text;
             ok(p.exit == 0 && p.out.contains("CHILD_OK"), "clean child exit=" + p.exit + "\n" + p.out);
             ok(STARTUP.matcher(text).find(), "Startup summary line missing/malformed in log:\n" + all);
-            ok(text.contains("Startup summary: Combat Turbo 0.9.5 java="), "startup summary lacks 0.9.5/version:\n" + all);
+            ok(text.contains("Startup summary: Combat Turbo 1.0.0 java="), "startup summary lacks 1.0.0/version:\n" + all);
             ok(PROBE.matcher(text).find(), "CflhNameVerifierProbe strict=true line missing for -Xverify:all:\n" + all);
             ok(!all.contains("[combat-turbo] ERROR"), "clean run logged an ERROR:\n" + all);
-            System.out.println("PASS premain: clean -javaagent -Xverify:all logs Startup summary (CT 0.9.5, java/vendor, co-loaded agents/mods/clues) and CflhNameVerifierProbe: strict=true line");
+            System.out.println("PASS premain: clean -javaagent -Xverify:all logs Startup summary (CT 1.0.0, java/vendor, co-loaded agents/mods/clues) and CflhNameVerifierProbe: strict=true line");
         }
 
         // 2. Same JAR passed twice as -javaagent in a real JVM.

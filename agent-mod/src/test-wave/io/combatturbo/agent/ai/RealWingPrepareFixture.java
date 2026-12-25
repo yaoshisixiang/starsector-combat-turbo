@@ -76,7 +76,7 @@ public final class RealWingPrepareFixture implements Opcodes {
     }
     private static Object stockShip(List<Object> alive)throws Exception{
         Object s=shell(SHIP);
-        set(s,"hitpoints",100f);alive.add(s);
+        named(type(C+"entities.BaseEntity"),"hitpoints",float.class).setFloat(s,100f);alive.add(s);
         return s;
     }
     private static void actor(Object ship,Object wing,boolean basic)throws Exception{
@@ -120,6 +120,9 @@ public final class RealWingPrepareFixture implements Opcodes {
         return MethodHandles.lookup().defineClass(out.toByteArray());
     }
     private static void prepare(Object engine,ArrayList<Object> actors,Object leader,Object mate,int lane1,int lane2,Object... control)throws Exception{
+        String savedIso=System.getProperty("combatturbo.wave4.perShipIsolation");
+        System.setProperty("combatturbo.wave4.perShipIsolation","false");
+        Wave4IsolationRuntime.refreshConfiguration();
         Class<?> live=type(ParallelAiRuntime.class.getName()+"$Live");
         var ctor=live.getDeclaredConstructor();ctor.setAccessible(true);
         Object state=ctor.newInstance();
@@ -135,7 +138,20 @@ public final class RealWingPrepareFixture implements Opcodes {
             }
             check(Objects.equals(lanes.get(leader),lane1==0?null:lane1),"unexpected leader lane "+lanes.get(leader));
             check(Objects.equals(lanes.get(mate),lane2==0?null:lane2),"unexpected wingman lane "+lanes.get(mate));
-        }finally{clear.invoke(state);}
+        }finally{
+            clear.invoke(state);
+            if(savedIso==null)System.clearProperty("combatturbo.wave4.perShipIsolation");
+            else System.setProperty("combatturbo.wave4.perShipIsolation",savedIso);
+            Wave4IsolationRuntime.refreshConfiguration();
+        }
+    }
+    public static void checkScript(Object systemScript,boolean permit)throws Exception{
+        ArrayList<Object> living=new ArrayList<>();Object engine=engineFixture(living);
+        ArrayList<Object> actors=new ArrayList<>();for(int i=0;i<4;i++){Object[] pair=pair(living);actors.add(pair[0]);actors.add(pair[1]);}
+        Object basic=stockShip(living);actor(basic,null,true);actors.add(basic);
+        Object sys=shell(C+"systems.E");
+        named(type(C+"systems.F"),"\u00f800000",type("com.fs.starfarer.api.plugins.ShipSystemStatsScript")).set(sys,systemScript);
+        set(basic,"system",sys);prepare(engine,actors,basic,actors.get(0),permit?WaveContext.WAVE1:WaveContext.NONE,WaveContext.WAVE1);
     }
     public static void main(String[] args)throws Exception{
         var profile=VersionProfile.detect(LOADER);
@@ -143,6 +159,19 @@ public final class RealWingPrepareFixture implements Opcodes {
         ArrayList<Object> living=new ArrayList<>();
         Object engine=engineFixture(living);
         Object live=stockShip(living),dead=shell(SHIP),w=wing(live,live);
+        if(args.length==2){
+            check(profile==VersionProfile.RC8&&List.of("typed","other").contains(args[1]),"FR overlay args");
+            boolean typed=args[1].equals("typed");
+            var slots=StockFields.INDEX.get(w.getClass());
+            check((slots!=StockFields.OTHER)==typed,"wrong FR overlay branch "+args[1]);
+            var field=DualLaneGate.field(w,"new.super");
+            check(field.getName().equals("new_super")&&field.getType()==List.class&&field.getDeclaringClass()==w.getClass(),"wrong renamed field");
+            if(typed)check(slots.get("new.super")==field,"Wing slot0");
+            check(DualLaneGate.wingMembers(w)==field.get(w)&&DualLaneGate.inMembers(w,live)
+                &&!DualLaneGate.inMembers(w,dead)&&DualLaneGate.cleanWingShape(w),"FR wing membership/shape");
+            try{DualLaneGate.field(w,"\u00f4O0000");throw new AssertionError("unrelated profile alias admitted");}
+            catch(NoSuchFieldException expected){/* Fail closed; not an admission lookup. */}
+        }
         for(Object source:new Object[]{null,live,dead})for(boolean returning:new boolean[]{false,true})
             for(Object leader:new Object[]{live,dead}){
                 set(w,DualLaneGate.profile(w,"o00000","super"),source);
@@ -175,9 +204,21 @@ public final class RealWingPrepareFixture implements Opcodes {
         }
         var clean=new ArrayList<>(controls);
         clean.add(subject[0]);clean.add(subject[1]);
+        if(ParallelAiRuntime.MEASURE){
+            Object noAi=stockShip(living);set(noAi,"isDrone",true); // unrelated to the independent fighter wing
+            var withNull=new ArrayList<>(clean);withNull.add(noAi);
+            Class<?> h=type(ParallelAiRuntime.class.getName()+"$Hits");
+            Field r=h.getDeclaredField("reasons");r.setAccessible(true);
+            Map<?,?> metrics=(Map<?,?>)r.get(null);check(!metrics.containsKey("no_ai")&&!metrics.containsKey("mod_ai"),"clean counters");
+            prepare(engine,withNull,subject[0],subject[1],WaveContext.WAVE1,WaveContext.WAVE2);
+            Object count=metrics.get("no_ai");Field tf=count.getClass().getDeclaredField("total");tf.setAccessible(true);
+            check(((java.util.concurrent.atomic.LongAdder)tf.get(count)).sum()==1&&!metrics.containsKey("mod_ai"),"no_ai exclusive");
+            System.out.println("PASS Phase2A Live.prepare exact null-AI actor counted once as no_ai, no mod_ai");
+        }
         long initialEpoch=MissileCandidateRegistry.epoch();
         prepare(engine,clean,subject[0],subject[1],WaveContext.WAVE1,WaveContext.WAVE2);
         check(MissileCandidateRegistry.epoch()==initialEpoch,"uncommitted missile cache may not beginBatch");
+        if(args.length==2)System.out.println("PASS Phase2D wing RC8 "+args[1]+": actual M.new_super:List, original key, wingMembers/inMembers, cleanWingShape, Live.prepare WAVE1/WAVE2");
         var missile=new FighterMissileSquadCachePatch();
         ClassLoader child=new ClassLoader(LOADER){};
         missile.onCommit(child,DualLaneGate.FIGHTER.replace('.','/'));

@@ -94,6 +94,37 @@ public final class ModUiPrefsTest {
             for (String key : TurboStateBridge.AI_KEYS) check(saved.contains(key + "=true"), "saved prefs missing " + key);
             for (String key : TurboStateBridge.CAMPAIGN_CORE_KEYS) check(saved.contains(key + "=true"), "saved prefs missing " + key);
 
+            String old15="patch.collision-grid.enabled=false\n"+
+                "patch.listener-range-fastpath.enabled=false\n"+
+                "patch.ship-advance-empty-modules-guard.enabled=false\n"+
+                "patch.repo-getlist-cache.enabled=false\n"+
+                "patch.fow-reveal-zero-alloc=false\n"+
+                "patch.fow-engine-cache=false\n"+
+                "patch.ship-advance-commands-fastpath=false\n"+
+                "patch.ai-incoming-threat-nocopy=false\n"+
+                "patch.ai-threat-eval-fastloop=false\n"+
+                "patch.fleet-manager-deployed-index=false\n"+
+                "patch.attack-ai-fastpath=false\n"+
+                "patch.tesselator-bounds-cache=false\n"+
+                "patch.damage-color-cache=false\n"+
+                "patch.entities-a-no-boxing=false\n"+
+                "patch.task-manager-readonly-view=false\n";
+            String[] overrides={"", "patch.ai-fleet-strength-sets=true\n","patch.ai-fleet-strength-sets=false\n",
+                "patch.ai-fleet-strength-sets.enabled=true\n","patch.ai-fleet-strength-sets=true\npatch.ai-fleet-strength-sets.enabled=false\n"};
+            boolean[] expected={false,true,false,true,false};
+            for(int i=0;i<overrides.length;i++){
+                common.put(TurboStateBridge.USER_CONFIG_COMMON_NAME,old15+overrides[i]);
+                var prefs=TurboStateBridge.loadUserPrefs();
+                check(prefs.combatCoreEnabled==expected[i],"legacy fleet migration "+i);
+                check(TurboStateBridge.saveUserPrefs(prefs),"save migrated preferences");
+                var persisted=new java.util.Properties();
+                persisted.load(new java.io.StringReader(common.get(TurboStateBridge.USER_CONFIG_COMMON_NAME)));
+                var keys=new HashSet<String>(java.util.List.of(TurboStateBridge.COMBAT_CORE_LEGACY_KEYS));
+                keys.addAll(java.util.List.of(TurboStateBridge.COMBAT_CORE_KEYS));
+                check(keys.size()==16 && keys.stream().allMatch(k->Boolean.toString(prefs.combatCoreEnabled).equals(persisted.getProperty(k))),"16 combat keys");
+                check(TurboStateBridge.loadUserPrefs().combatCoreEnabled==expected[i],"reread migration");
+            }
+            System.out.println("PASS UI fleet migration: old 15 off, explicit bare/suffix, 16 equal on round-trip");
             String legacy = "enabled=true\n"
                 + "patch.wave4-ai-parallel-loop=true\n"
                 + "patch.collision-grid.enabled=true\n"
@@ -179,6 +210,7 @@ public final class ModUiPrefsTest {
         }
         check(files > 0, "no mod java sources found in " + dir);
         String joined = all.toString();
+        check(joined.contains("战斗核心无损优化组（16 项默认补丁）")&&joined.contains("Core Combat Optimizations (16 default-on patches)"),"16 combat keys in both UI labels");
         check(joined.contains("Mod 性能剖析器（仅 0.98a-RC8，默认关闭）"), "missing Chinese diagnostics label");
         check(joined.contains("Mod Profiler (0.98a-RC8 only, default OFF)"), "missing English diagnostics label");
     }

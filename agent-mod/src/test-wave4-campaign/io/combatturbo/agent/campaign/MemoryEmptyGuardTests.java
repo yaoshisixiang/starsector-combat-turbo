@@ -151,11 +151,11 @@ public final class MemoryEmptyGuardTests {
         return bean.getThreadAllocatedBytes(tid)-before;
     }
     private static byte[] timed(byte[] raw,boolean exit){
-        var n=ReachTests.read(raw);var m=ReachCachePatch.method(n,"advance","(F)V");
+        var n=MarketSnapshot16Tests.read(raw);var m=MemoryEmptyGuardPatch.method(n,"advance","(F)V");
         m.instructions.insert(new MethodInsnNode(INVOKESTATIC,host(),"probe","()V",false));
         for(var x:m.instructions.toArray())if(exit&&x.getOpcode()==RETURN)
             m.instructions.insertBefore(x,new MethodInsnNode(INVOKESTATIC,host(),"probe","()V",false));
-        return ReachTests.emit(n);
+        return MarketSnapshot16Tests.emit(n);
     }
     private static byte[] verified(byte[] raw)throws Exception{
         var p=new MemoryEmptyGuardPatch();
@@ -164,7 +164,7 @@ public final class MemoryEmptyGuardTests {
         var b=e.transform(l,M,null,null,raw);
         check(b!=null&&TurboRuntime.entry(p.id()).state()==TurboRuntime.State.APPLIED,"real Memory 3 verifier stages: "+TurboRuntime.entry(p.id()));
         check(e.transform(l,M,null,null,b)==null&&TurboRuntime.entry(p.id()).reason().contains("ownership"),"idempotent");
-        check(!p.inspectDependencies(new ClassLoader(){},ReachTests.read(raw),p.inspect(ReachTests.read(raw))).matched(),"unknown loader rejected");
+        check(!p.inspectDependencies(new ClassLoader(){},MarketSnapshot16Tests.read(raw),p.inspect(MarketSnapshot16Tests.read(raw))).matched(),"unknown loader rejected");
         return b;
     }
     public static void run(Path core)throws Throwable {
@@ -175,7 +175,7 @@ public final class MemoryEmptyGuardTests {
         var timedMem=memory(load(jar,verified(timed(raw,false))));
         probes=0;timedMem.step(1f);check(probes==1,"timing entry retained on unpaused path");
         paused=true;try{timedMem.step(1f);check(probes==2,"timing entry retained on paused path");}finally{paused=false;}
-        check(!new MemoryEmptyGuardPatch().inspect(ReachTests.read(timed(raw,true))).matched(),
+        check(!new MemoryEmptyGuardPatch().inspect(MarketSnapshot16Tests.read(timed(raw,true))).matched(),
             "unknown terminal continuation must decline");
         int n=100_000;
         var vanilla=memory(old);var candidate=memory(next);

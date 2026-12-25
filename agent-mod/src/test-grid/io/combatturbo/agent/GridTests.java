@@ -149,7 +149,7 @@ public final class GridTests {
         System.out.println("PASS reentrant read, exception cleanup, stamp wrap, released keys, singleton snapshot");
     }
     public static void main(String... args)throws Exception{
-        GridV2Tests.run();scratchLifecycle();
+        GridV2Tests.run();scratchLifecycle();GridSchemeDTests.run();
         TurboRuntime.configure(null,"OFF",false);var real=patched(args[0],Path.of(args[1]));
         for(Factory f:List.of(FAST,real)){directed(f);random(f);System.out.println("PASS "+(f==FAST?"FastGridState":"transformed G")+" directed+200x1000 seed=0xC0FFEE, 0 identity/order mismatches");}
         expect(OutOfMemoryError.class,()->new FastGridState(65536,65536));

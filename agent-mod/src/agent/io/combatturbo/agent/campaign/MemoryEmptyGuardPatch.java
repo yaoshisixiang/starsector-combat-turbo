@@ -22,12 +22,15 @@ public final class MemoryEmptyGuardPatch implements CombatPatch {
     public MatchPlan inspect(ClassNode c){try{edit(c,false);return MatchPlan.hit(id(),"two verified empty continuations");}
         catch(RuntimeException e){return MatchPlan.miss("unexpected Memory advance loops");}}
     public void apply(ClassNode c,MatchPlan p){edit(c,true);}
-    public boolean postVerify(ClassNode c){var m=ReachCachePatch.method(c,"advance","(F)V");
+    static MethodNode method(ClassNode c,String n,String d){return c.methods.stream().filter(m->m.name.equals(n)&&m.desc.equals(d)).findFirst().orElseThrow();}
+    static boolean field(AbstractInsnNode a,int op,String owner,String name,String desc){return a instanceof FieldInsnNode f&&f.getOpcode()==op&&f.owner.equals(owner)&&f.name.equals(name)&&f.desc.equals(desc);}
+    static boolean load0(AbstractInsnNode a){return a instanceof VarInsnNode v&&v.getOpcode()==ALOAD&&v.var==0;}
+    public boolean postVerify(ClassNode c){var m=method(c,"advance","(F)V");
         long lists=StructuralMatcher.calls(m,INVOKEINTERFACE,"java/util/List","iterator",ITER);
         return StructuralMatcher.calls(m,INVOKEVIRTUAL,ARR,"isEmpty","()Z")==1&&StructuralMatcher.calls(m,INVOKEVIRTUAL,MAP,"isEmpty","()Z")==1&&
             lists==(VersionProfile.current().isRc10()?2:1)&&StructuralMatcher.calls(m,INVOKEVIRTUAL,MAP,"values","()Ljava/util/Collection;")==2;}
     private static void edit(ClassNode c,boolean apply){
-        var m=ReachCachePatch.method(c,"advance","(F)V");check(c.name.equals(TARGET)&&m.tryCatchBlocks.isEmpty());
+        var m=method(c,"advance","(F)V");check(c.name.equals(TARGET)&&m.tryCatchBlocks.isEmpty());
         long lists=StructuralMatcher.calls(m,INVOKEINTERFACE,"java/util/List","iterator",ITER);
         check(lists==(VersionProfile.current().isRc10()?2:1));
         int count=0;
@@ -36,7 +39,7 @@ public final class MemoryEmptyGuardPatch implements CombatPatch {
             boolean exp=f.name.equals("expire");
             if(!exp&&!f.name.equals("require"))continue;
             if(!exp&& !call(next(f),INVOKEVIRTUAL,MAP,"values","()Ljava/util/Collection;"))continue; // nonempty body also uses require.remove
-            check(ReachCachePatch.load0(prev(f))&&f.desc.equals(exp?"Ljava/util/List;":"L"+MAP+";")&&c.fields.stream().anyMatch(z->z.access==ACC_PRIVATE&&z.name.equals(f.name)&&z.desc.equals(f.desc)));
+            check(load0(prev(f))&&f.desc.equals(exp?"Ljava/util/List;":"L"+MAP+";")&&c.fields.stream().anyMatch(z->z.access==ACC_PRIVATE&&z.name.equals(f.name)&&z.desc.equals(f.desc)));
             var iterator=exp?next(f):next(next(f));
             check(call(iterator,INVOKEINTERFACE,exp?"java/util/List":"java/util/Collection","iterator",ITER));
             var store=next(iterator);var go=next(store);
@@ -51,7 +54,7 @@ public final class MemoryEmptyGuardPatch implements CombatPatch {
             check(body instanceof VarInsnNode v&&v.getOpcode()==ALOAD&&v.var==local&&call(next(body),INVOKEINTERFACE,"java/util/Iterator","next","()Ljava/lang/Object;")&&
                 test instanceof VarInsnNode t&&t.getOpcode()==ALOAD&&t.var==local&&call(has,INVOKEINTERFACE,"java/util/Iterator","hasNext","()Z")&&
                 back instanceof JumpInsnNode j&&j.getOpcode()==IFNE&&next(j.label)==body);
-            var after=next(back);check(exp?ReachCachePatch.load0(after)&&ReachCachePatch.field(next(after),GETFIELD,TARGET,"require","L"+MAP+";"):deferred?deferredTail(after):after.getOpcode()==RETURN);
+            var after=next(back);check(exp?load0(after)&&field(next(after),GETFIELD,TARGET,"require","L"+MAP+";"):deferred?deferredTail(after):after.getOpcode()==RETURN);
             // Branches into the original iterator prologue can bypass source capture or add side effects.
             var region=Collections.newSetFromMap(new IdentityHashMap<AbstractInsnNode,Boolean>());
             for(var k=next(f);k!=body;k=next(k))region.add(k);

@@ -1,4 +1,4 @@
-# 多核无损性能优化 v0.9.5（starsector-combat-turbo）
+# 多核无损性能优化 v1.0.0（starsector-combat-turbo）
 
 适用于远行星号 0.98a-RC8 和 0.98.5a-RC10。这个 Mod 在游戏启动时通过 JVM 的 `-javaagent` 参数介入，在类加载阶段改写游戏本体 `com.fs.*` 类的字节码：战斗 AI 默认按 CPU 核数使用最多 6 个工作线程并行计算，战斗和大地图里反复创建的临时对象被复用或消除。
 
@@ -26,8 +26,8 @@
 
 | 压缩包 | 适用游戏版本 |
 |---|---|
-| `starsector-combat-turbo-0.9.5-0.98a.zip` | 0.98a-RC8 |
-| `starsector-combat-turbo-0.9.5-0.98.5a.zip` | 0.98.5a-RC10 |
+| `starsector-combat-turbo-1.0.0-0.98a.zip` | 0.98a-RC8 |
+| `starsector-combat-turbo-1.0.0-0.98.5a.zip` | 0.98.5a-RC10 |
 
 两个包里的三个 JAR 相同，只有 `mod_info.json` 里的游戏版本不同。Agent 按游戏核心类识别版本，不校验整份游戏 JAR；只改文字、字体或界面的汉化不影响识别。
 
@@ -80,28 +80,54 @@ Windows 与 Linux / macOS 的脚本都支持以下参数：
 
 Windows 写法为 `.\install.bat --install`、`.\uninstall.bat --uninstall` 等；Linux / macOS 写法为 `sh install.sh --install`、`sh install.sh --uninstall` 等。
 
-## 游戏内快捷键面板
+## 游戏内快捷键面板与舰船多核图鉴（v1.0.0）
 
-在大地图按 `Ctrl + Shift + F7` 打开控制面板。不需要 LunaLib 前置，不写入存档数据。面板显示 Agent 是否挂载、补丁生效与跳过统计、多核 AI 的状态和工作线程数，并提供总开关、AI、战斗、大地图、诊断五组开关，支持免重启暂停或恢复多核 AI、保存、恢复默认和写诊断日志。
+在大地图按 `Ctrl + Shift + F7` 打开控制面板（无需 LunaLib 前置，不写入存档数据），包含两个标签页：
+- **运行总览与开关**：查看 Agent 状态、补丁统计、多核 AI 线程数与熔断计数，支持总开关/AI/战斗/大地图/剖析器五组配置与免重启暂停/恢复多核 AI。
+- **舰船多核图鉴与隔离**：自动扫描并展示舰船缩略图与 `🟢 多核并行 / 🟡 单核加速 / 🔴 异常船` 分类（80 条/页分页），支持零修改第三方 Mod 文件的可逆内存禁刷：`🔴` 异常船可直接禁刷，`🟡` 单核船需通过红色风险提示二次确认解锁；原版、剧情、玩家舰队拥有及特殊标签舰船受硬保护。
+- **启动自检弹窗**：仅在检测到全局冲突或 `🔴` 异常船时弹出一次（零冲突时 100% 静默）。
+- **一键深度性能调优脚本（`tune.bat`）**：随包附带，按物理内存自动分档堆大小（4G–10G + `-Xss4m`）、按实际游戏 JRE 版本匹配低停顿 GC（Java 21+ 分代 ZGC / Java 17 Shenandoah + `-XX:+AlwaysPreTouch -XX:+DisableExplicitGC`）、落盘前自动执行 5 秒实机 `java -version` 防崩预检、自动绑定 Windows 高性能独显，并支持 `uninstall.bat` 字节级一键还原。
+
+## v1.0.0 实机 2×2 对照基准测试与优化 Mod 兼容表
+
+测试环境：36-Mod 极限团战（`bench_extreme_modded` 6×、880+ 舰船同种子、`Corretto 21.0.13` + `8G 分代 ZGC`，每组镜像 2 轮均值）：
+
+| 测试组合 | 平均 FPS | 较纯原版提升 | 1% Low FPS | P99 帧时 | CPU 逻辑 (`adv_ms`) | 渲染 (`rnd_ms`) | 每帧内存分配 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 纯 36-Mod 基线 | 6.18 | — | 4.22 | 221.42 ms | 95.57 ms | 55.11 ms | 81.78 MiB |
+| 36-Mod + **仅本 Mod (CT)** | **8.41** | **+36.0%** | **6.09 (+44.3%)** | **154.29 ms** | **59.10 ms (-38.2%)** | 49.19 ms (-10.7%) | **7.62 MiB (-90.7%)** |
+| 36-Mod + **仅 FastRendering** | 8.75 | +41.5% | 5.44 (+28.9%) | 172.74 ms | 92.29 ms (-3.4%) | **17.94 ms (-67.4%)** | 83.93 MiB (+2.6%) |
+| 36-Mod + **CT + FR 双开（推荐）** | **12.08** | **+95.4% (~2.0×)** | **7.71 (+82.7%)** | **124.25 ms (-43.9%)** | **60.33 ms (-36.9%)** | **18.11 ms (-67.1%)** | **7.19 MiB (-91.2%)** |
+
+> **日常常规规模团战实测（~300–400 舰同场、36-Mod + CT + FR、6 倍速、关闭帧率上限）**：在同套 36-Mod + CT v1.0.0 + FR 环境（`Corretto 21.0.13` + `8G 分代 ZGC`，`vsync=false`、`fps=10000`、`time_mult=6`）下将战场缩放到贴近日常大型会战的 **平均 340.9 舰同场**（全程 306–384 舰，含平均 164.3 战机、746.3 弹丸）时，实测达到 **28.77 FPS**（1% Low **15.06 FPS**，中位帧时 `34.83 ms`，P99 `60.04 ms`，CPU 逻辑 `21.32 ms`，渲染 `11.22 ms`，每帧分配仅 **`3.69 MiB`**，GC 总停顿 `0.68 ms`，0 报错）；同环境中等规模 **平均 232.8 舰同场**（6 倍速无上限）达到 **44.85 FPS**（1% Low **29.75 FPS**，P99 `28.71 ms`，峰值 `61.92 FPS`）。注意 6 倍速每实机秒推进 6 倍模拟逻辑，在日常 1×/2× 游玩倍率下更加流畅。
+
+> **AI Tweaks 玩家提示**：在 LunaSettings 开启 `aitweaks_use_vanilla_ai = true`（仅保留玩家辅助/武器改进，释放 CT 6 核并行）后，36-Mod + CT + FR 从 `8.02 FPS` 提升至 **`12.43 FPS`（+55.0%，1% Low +50.1%，分配 -86.4%）**；单人压测从 `20.63 FPS` 提升至 **`33.34 FPS`（+61.6%，1% Low +104.3%）**。
+
+### 第三方优化类 Mod 实机兼容结论（非黑名单实测）
+- **推荐强强联合**：`FastRendering`（GPU 渲染 + CPU 逻辑正交叠加，接近翻倍）。
+- **实机完全兼容（零报错、6 核满血）**：`HyperNova`、`FR Resource Cache`、`StarFG 1.2.2`、`SpeedUp`、`Clean_Sector`、`paraFrame`、`VramOptimizer`、`PatchLib`、`GraphicsLib`、`BoxUtil`、`Particle Engine`、`LunaLib`、`LazyLib`、`MagicLib`。
+- **可共存但安全降级（零崩溃）**：`MixinLib 1.2.0`（重写 20 个核心类，本 Mod 自动安全让位并关闭多核 AI 通道，建议按需取舍）。
+- **底层互斥（启动期自动拦截保护、零崩溃）**：`StarCore / GalaxyKernel`、`SSOptimizer`（请勿与本 Mod 同时挂载）。
 
 保存的个人设置位于 `saves/common/combat_turbo_user.properties.data`，重启游戏后生效。优先级为：模组默认配置 < 用户覆盖 < `-Dcombatturbo.*` 启动参数。更新时覆盖 Mod 文件夹不会丢掉这些设置。
 
-## 0.9.5 的优化与开关
+## 1.0.0 的优化与开关
 
-发行配置 `config/combat_turbo.properties` 默认开启 35 个补丁：15 项战斗核心（Wave 1–3）、13 项多核战斗 AI（1 个调度器 + 12 项并发保护）、4 项战机 AI、3 项大地图优化。
+发行配置 `config/combat_turbo.properties` 默认开启 **47 个补丁**：16 项战斗核心（Wave 1–3）、13 项多核战斗 AI（1 个调度器 + 12 项并发保护）、4 项战机 AI、3 项大地图优化、11 项单线程 AI 与标量几何热路径（Wave 5）。另有 4 项可选开关默认关闭（`mod-profiler`、`wave4-ai-deferred-system-ai`、`render-contrail-cull`、`render-shaderlib-cache`）。
 
-### 战斗核心 15 项（Wave 1–3）
+### 战斗核心 16 项（Wave 1–3）
 
 | 配置键 | 作用 |
 |---|---|
 | `patch.collision-grid.enabled=true` | 战斗碰撞网格改为扁平存储，小集合查询不再分配临时对象 |
-| `patch.listener-range-fastpath.enabled=true` | 六个武器射程监听器在空路径上直接返回 |
+| `patch.listener-range-fastpath.enabled=true` | 六种武器射程查询只对同一类加载器的原版 Ship 走快径，假定查询期间无并发增删、存在性检查和列表来自同一管理器。存在性为假时不取列表，直接返回 0（加成）或 1（倍率）；自定义 Ship 仍走原版快照 |
 | `patch.ship-advance-empty-modules-guard.enabled=true` | 空模块舰船跳过临时集合分配，非空时复用舰船集合 |
 | `patch.repo-getlist-cache.enabled=true` | `ObjectRepository.getList` 的四槽类身份缓存；开启多核 AI 时自动加同步保护 |
 | `patch.fow-reveal-zero-alloc=true` | 战争迷雾网格揭示不再为每个格子创建临时向量 |
 | `patch.fow-engine-cache=true` | 战斗引擎对阵营 0/1 的战争迷雾对象做缓存 |
 | `patch.ship-advance-commands-fastpath=true` | 舰船命令推进的空路径跳过，去重集合复用 |
 | `patch.ai-incoming-threat-nocopy=true` | 遍历威胁组时去掉多余快照复制 |
+| `patch.ai-fleet-strength-sets=true` | 舰队强度计算复用两个线程私有集合；重入使用原生 HashSet。 |
 | `patch.ai-threat-eval-fastloop=true` | 威胁评估循环改为索引遍历，去掉临时向量 |
 | `patch.fleet-manager-deployed-index=true` | 已部署舰队成员改用 O(1) 引用索引 |
 | `patch.attack-ai-fastpath=true` | 攻击 AI 复用临时向量并加重入保护 |
@@ -114,11 +140,11 @@ Windows 写法为 `.\install.bat --install`、`.\uninstall.bat --uninstall` 等�
 
 `patch.wave4-ai-parallel-loop=true` 和 12 项 `patch.wave4-ai-guard-*` 并发保护默认开启。结构合规的原版舰船和战机会被分到工作线程池（默认线程数为 `min(6, max(2, CPU 核数−2))`，8 核及以上为 6；可用 `-Dcombatturbo.ai.workers` 设为 1 到 32），不合规对象留在主线程。
 
-进入战斗时，16 项必需补丁（13 项 Wave4 AI 补丁，加上 `collision-grid`、`fleet-manager-deployed-index`、`repo-getlist-cache`）全部生效才会认证并行。日志出现 `Wave 4 Dual-Lane scheduler: requested=true certified=true workers=<实际线程数> required_ok=16/16` 才表示并行已通过准入；`certified=false` 时保持单线程，并在 `reason` 中给出缺失项。运行时异常会触发整场熔断，回到单线程。
+进入战斗时，17 项必需补丁（13 项 Wave4 AI 补丁，加上 `collision-grid`、`fleet-manager-deployed-index`、`repo-getlist-cache`、`listener-range-fastpath`）全部生效才会认证并行。日志出现 `Wave 4 Dual-Lane scheduler: requested=true certified=true workers=<实际线程数> required_ok=17/17` 才表示并行已通过准入；`certified=false` 时保持单线程，并在 `reason` 中给出缺失项。运行时异常会触发整场熔断，回到单线程。
 
 12 项并发保护是 `wave4-ai-guard-profiler`、`wave4-ai-guard-oo0o`、`wave4-ai-guard-attack-flag`、`wave4-ai-guard-bounds`、`wave4-ai-guard-mutable-stat`、`wave4-ai-guard-stat-bonus`、`wave4-ai-guard-ai-flags`、`wave4-ai-guard-ship-target`、`wave4-ai-guard-custom-data`、`wave4-ai-guard-timeout-map`、`wave4-ai-guard-dynamic-stats`、`wave4-ai-guard-behavior-commit`，在配置里对应同名的 `patch.wave4-ai-guard-*` 键。它们保护共享战斗数据、超时表、动态属性和行为提交的跨线程访问，一般不需要单独改。
 
-挂载第三方 AI 射程监听器或自定义舰船 AI 的舰船会回到主线程。跨舰读取 `ShipwideAIFlags` 与 `Ship.shipTarget` 采用按波次的写前快照隔离；非 AI 阶段的监听器（例如 `DamageListener`、`AdvanceableListener`）会被放行，只有检测到第三方 AI 射程监听器或自定义舰船 AI 时才回退安全通道。
+挂载第三方 AI 射程监听器或自定义舰船 AI 的舰船会回到主线程。`-Dcombatturbo.wave4.perShipIsolation` 默认开启（可通过 `-Dcombatturbo.wave4.perShipIsolation=false` 关闭），用于在波前主线程上做射程/flags 快照隔离：要求 Mod 的 `WeaponRangeModifier` 与 `getAIFlags()` 遵守 Starsector 只读查询契约，冻结与快照在并行工作线程的波次开始前完成，任一准入条件失败就回到原序串行；`deferred-system-ai=false`（默认）时保持单船 `ShipSystemAIScript` 的精确原序。非 AI 阶段的监听器（例如 `DamageListener`、`AdvanceableListener`）会被放行，只有检测到第三方 AI 射程监听器或自定义舰船 AI 时才回退安全通道。
 
 关闭多核 AI：设置 `-Dcombatturbo.patch.wave4-ai=false`，或把 `patch.wave4-ai-parallel-loop` 改为 `false`。12 项并发保护随调度器一起关闭。
 
@@ -141,6 +167,20 @@ Windows 写法为 `.\install.bat --install`、`.\uninstall.bat --uninstall` 等�
 - `patch.campaign-entity-scripts-empty-guard=true`：脚本集合为空时跳过临时副本分配。
 - `patch.campaign-memory-empty-guard=true`：跳过已确认空的过期或必需记忆条目遍历。
 
+### 单线程 AI 与标量几何热路径十一项（Wave 5，默认开启）
+
+| 配置键 | 作用 |
+|---|---|
+| `patch.ai-escort-single-read=true` / `patch.ai-escort-single-read-sequence=true` | 护航 AI 单次读取与序列缓存，减少重复查询 |
+| `patch.ai-threat-memo=true` | 威胁查询结果记忆化复用（`ExclusiveThreatMemo` + 跳过冗余查找） |
+| `patch.ai-fast-flag-slots=true` | 原版 `ShipwideAIFlags` 高频标志位走定长槽位快径 |
+| `patch.ai-fast-dynamic-stats=true` / `patch.ai-fast-dynamic-dp=true` | 高频动态属性与部署点计算快径 |
+| `patch.ai-fast-weapon-tag=true` | 武器标签检查零分配快径 |
+| `patch.ai-listener-manager-fastbits=true` | 监听器管理器位掩码快筛（0 偏差差分验证通过） |
+| `patch.ai-ship-shuttlepod-cache=true` | 穿梭艇/舰船状态快速缓存 |
+| `patch.ai-ship-weapon-summary=true` | 单船武器摘要缓存，跳过无关武器循环 |
+| `patch.geom-scalar-fastpath=true` | 纯标量几何快径（`oOOO` 点到线/线段相交 + `Bounds` 射线求交） |
+
 ### 退役项与开发诊断
 
 0.9.5 从发行配置和游戏内面板移除了五项实验补丁：Wave 5 的两项渲染合批 `render-sprite-batch`、`render-engine-flame-batch`，以及 `campaign-pattern-cache`、`campaign-reach-economy-cache`、`campaign-fleet-broadphase`。普通配置里即使还写着这些键也不会生效，Agent 会忽略并记录一条警告。只有开发诊断显式设置 `-Dcombatturbo.dev.allowRetiredExperimental=true` 后，才能单独测试这些补丁，不建议玩家开启。
@@ -156,9 +196,9 @@ Windows 写法为 `.\install.bat --install`、`.\uninstall.bat --uninstall` 等�
 - 游戏内面板保存的覆盖文件位于 `saves/common/combat_turbo_user.properties.data`。
 - 启动参数 `-Dcombatturbo.patch.<id>=true|false` 优先于配置文件，也优先于面板保存的用户覆盖。修改配置或 JVM 参数后重启游戏生效。
 
-## 实测性能
+## 历史版本实测性能参考（v0.9.4 / v0.9.5）
 
-以下数据来自 0.98a-RC8、Corretto 21、6 倍速、1000 帧的测试。Phase 2 使用 v0.9.4 构建，Phase 4 使用 v0.9.5 早期构建（早于 Fix Pass #3），每个配置只运行一次。R3 使用第 3 轮修复构建（Fix Pass #3），后续第 4、5 轮修复没有重跑战斗基准；这些数字说明量级与方向，不是最终打包构建的精确复测值。
+> 注：v1.0.0 最新 36-Mod 2×2 正交对照、日常 ~340.9 舰 6 倍速无上限、AI Tweaks 双实测及 11 项优化 Mod 实机验证请见本文上方 **「v1.0.0 实机 2×2 对照基准测试与优化 Mod 兼容表」**。下方保留 v0.9.4 / v0.9.5 早期单场景历史数据供追溯。
 
 「1% Low」是最慢 1% 帧的平均帧率；「P99 毫秒」表示 99% 的帧不超过该耗时。
 
@@ -216,7 +256,7 @@ R3 有 10 个测试臂（8 个 1000 帧战斗臂与 2 个启动冒烟），其�
 
 ### Java 版本
 
-支持官方 Java 17，也验证过 Java 21 与 24。要启用全部 35 项优化（含最多 6 线程的战斗 AI），请使用 Java 17 / 21 / 24。Java 23 没有 v0.9.5 整包测试记录，本文不对它下兼容性结论。
+支持官方 Java 17，并实机验证 Java 21（Corretto 21.0.13）与 Java 24（Temurin 24.0.2+12，v1.0.0 单人压测 48.35 FPS、0 报错）。要启用全部 **47 项**默认优化（含最多 6 线程的战斗 AI），请使用 Java 17 / 21 / 24。搭配随包附带的 `tune.bat` 可按当前游戏 JRE 自动匹配分代 ZGC（Java 21+）或 Shenandoah（Java 17），并按物理内存自动分档堆大小（4G–10G，上限 10G 以保住 Compressed OOPs，避免盲目分配 ≥32G 导致性能倒退）。
 
 在会强制检查 `-javaagent` 改写后类成员名的 JVM（实测 Temurin 25 与 Temurin 26 都是 `strict=true`）上，Combat Turbo 启动时打印 `CflhNameVerifierProbe: strict=<true|false> java=<主版本> vendor=<厂商>`，并在每次改写后再次检查输出字节。含原版点号混淆成员名（例如 `String.super`）的类会被主动拒绝并记为 `SKIPPED_STRUCTURAL`，避免 `ClassFormatError`；不含点号的类可以继续生效。
 
@@ -231,12 +271,12 @@ StarCore 与 Combat Turbo 不能同时加载，只能二选一。不要在启动
 
 受支持的启动链只有一条：保留 Combat Turbo 时，启动参数里只放它自己的 `-javaagent`，也就是 `install.bat` 或 `install.sh --install` 写入的那一条。要使用 StarCore，先完整卸载 Combat Turbo。
 
-### 其他 Mod 与渲染
+### 其他 Mod 与渲染（v1.0.0 实机验证）
 
-- BoxUtil 与其他渲染 Mod：v0.9.5 的实机矩阵没有单独验证 BoxUtil 或 GraphicsLib 组合，这里不给出兼容性保证。按设计，35 项默认补丁里 34 项只处理 CPU、AI 和大地图逻辑；剩下的三角化缓存只缓存 CPU 顶点数组并原样重放 GL11 调用。AI 工作线程不接触 OpenGL，也不修改第三方 Mod 的类。
-- AI Tweaks（基于 v0.8.1 的旧实测，v0.9.5 未复测）：AI Tweaks 会接管全图舰船的 `BasicShipAI` 并产生较多对象分配，同时让被接管的舰船回到安全通道。想保留它的自动瞄准、护盾辅助等玩家功能，同时获得更完整的原版 AI 并行加速，可在游戏内 LunaSettings 把 AI Tweaks 的「仅启用玩家辅助」（`aitweaks_use_vanilla_ai`）打开。
-- 不要与 StarsectorParallel、SSOptimizer 同时启用，它们修改相同的游戏逻辑或调度路径。
-- 内置重定位的 ASM 9.9.1（`io.combatturbo.shaded.org.objectweb.asm.*`），减少与 Mod 自带 ASM 的冲突。设计上还面向 GraphicsLib、BoxUtil、Particle Engine、LazyLib、MagicLib、LunaLib、Nexerelin、Industrial.Evolution、Ship Mastery System、Quality Captains、StarLords、Tahlan Shipworks、UNGP 等常见大型 Mod 组合，但 v0.9.5 没有对每一种组合做逐项实机测试；离线测试也不等于所有运行时加载顺序都已验证。
+- **BoxUtil / GraphicsLib / Particle Engine 等常见前置与渲染 Mod**：v1.0.0 已在 36-Mod 完整实机矩阵及 11 项优化 Mod 实机探针中通过验证（零 CT 报错、6 核满血）。47 项默认补丁中 46 项只处理 CPU、AI 和大地图逻辑；`tesselator-bounds-cache` 仅缓存 CPU 顶点数组并在检测到 FastRendering 已接管同类时自动安全让位。AI 工作线程不接触 OpenGL，也不修改第三方 Mod 的类。
+- **AI Tweaks（v1.0.0 实机复测）**：AI Tweaks 默认会接管全图舰船的 `BasicShipAI` 并产生较多对象分配，同时让被接管的舰船回到安全通道。在游戏内 LunaSettings 把 AI Tweaks 的「仅启用玩家辅助」（`aitweaks_use_vanilla_ai = true`）打开后，可保留自动瞄准、护盾辅助等玩家功能，同时释放 CT 6 核并行加速——v1.0.0 实测 36-Mod + CT + FR 从 `8.02 FPS` 升至 **`12.43 FPS`（+55.0%）**，单人压测从 `20.63 FPS` 升至 **`33.34 FPS`（+61.6%）**。
+- 不要与 StarsectorParallel、SSOptimizer、StarCore（galaxy-kernel）同时启用，它们修改相同的游戏逻辑或调度路径（启动期硬冲突拦截保护，零崩溃）。
+- 内置重定位的 ASM 9.9.1（`io.combatturbo.shaded.org.objectweb.asm.*`），避免与 Mod 自带 ASM 冲突；已在 36-Mod（含 GraphicsLib、BoxUtil、Particle Engine、LazyLib、MagicLib、LunaLib、Nexerelin、Industrial.Evolution、Ship Mastery System、Quality Captains、StarLords、Tahlan Shipworks、UNGP 等）与 11 项优化 Mod 实机矩阵中完成验证。
 
 ## 源码构建与验证（开发者）
 
@@ -253,3 +293,6 @@ StarCore 与 Combat Turbo 不能同时加载，只能二选一。不要在启动
 - 两个游戏版本的离线测试都通过后，再运行 `package-release.ps1`。它从这一次构建生成两个 ZIP，验证目录、元数据、三个 JAR 的 SHA-256 与两个 BAT 的编码，并输出两个 ZIP 的 SHA-256。
 
 许可协议见同目录 `LICENSE`（MIT）与 `THIRD-PARTY-ASM.txt`（ASM BSD 3-Clause），版本变更见 `CHANGELOG.md`。
+
+### Wave 5 v2: offline-certified observation (default off)
+`patch.render-v2-diag=true` observes the pinned RC8/RC10 stock render paths; it does not enable either retired batching patch, modify a GL call, or submit geometry. Unknown origins/drift and incomplete carrier sets do not admit an observation frame. `-Dcombatturbo.render.v2.mode=counts` disables clocks. The default is timed. `-Dcombatturbo.render.v2.windowFrames=N` emits per completed window (0: shutdown only). See `docs/wave5_v2/WAVE5_V2_STAGE0_1_REPORT.md` for coverage and measurement boundaries.

@@ -22,6 +22,8 @@ public final class SharedStatePatches implements Opcodes {
     private static final String STATS = ROOT + "api/combat/";
     private static final String PROFILER = "com/fs/profiler/Profiler";
     private static final String RT = "io/combatturbo/agent/ai/SharedStateRuntime";
+    private static final String W4 = "io/combatturbo/agent/ai/Wave4IsolationRuntime";
+    private static final String FROZEN_AI_FLAGS_DESC = "(Ljava/lang/Object;)Ljava/lang/Object;";
     private static final String LIST = "Ljava/util/List;";
     static final String FLAGS=STATS+"ShipwideAIFlags", SHIP=ROOT+"combat/entities/Ship", SD="L"+SHIP+";";
     static final String KEY="L"+FLAGS+"$AIFlags;";
@@ -119,7 +121,15 @@ public final class SharedStatePatches implements Opcodes {
         m.instructions.insertBefore(tail.get(0),replacement);
         for(var i:tail)m.instructions.remove(i);
     }
-    private record Guard(String name, String owner) implements CombatPatch {
+    /** The sprite corridor pins the whole incoming Ship class. A registry shared by multiple
+     * active engines must meet the strictest claimant; a fresh registry starts unclaimed.
+     * Only the Ship operand is affected, not DynamicStats or FleetMember. */
+    private static final class GuardMode {volatile boolean pinnedShip;}
+    public static void bindSpriteRequest(CombatPatch patch, boolean explicitSprite) {
+        if(explicitSprite && patch instanceof Guard g && SHIP.equals(g.owner))g.mode.pinnedShip=true;
+    }
+    private record Guard(String name, String owner, GuardMode mode) implements CombatPatch {
+        Guard(String name,String owner){this(name,owner,new GuardMode());}
         public String id() { return "wave4-ai-guard-" + name; }
         public String description() { return "Wave 4 RC8 shared state: " + name; }
         public boolean defaultEnabled() { return false; }
@@ -128,8 +138,8 @@ public final class SharedStatePatches implements Opcodes {
         public boolean targetCandidateFilter(String className) { return target().equals(className); }
         public MatchPlan inspect(ClassNode n) {
             var profile=VersionProfile.current();
-            return target().equals(n.name) && (!(helperGuard()||ATTACK.equals(owner)||ENTITY.equals(owner))||profile!=VersionProfile.UNKNOWN)
-                && shape(n) && (!helperGuard()||!fallbackTail(flagshipFallback(n)).isEmpty()) ? MatchPlan.hit(name, target()) : MatchPlan.miss(id() + ": "+profile+" write/read contract changed");
+            return target().equals(n.name) && (!(helperGuard()||ATTACK.equals(owner)||ENTITY.equals(owner)||SHIP.equals(owner))||profile!=VersionProfile.UNKNOWN)
+                && shape(n) && (!SHIP.equals(owner)||rawGetAIFlags(n)) && (!helperGuard()||!fallbackTail(flagshipFallback(n)).isEmpty()) ? MatchPlan.hit(name, target()) : MatchPlan.miss(id() + ": "+profile+" write/read contract changed");
         }
         @Override public MatchPlan inspectDependencies(ClassLoader loader,ClassNode input,MatchPlan plan) {
             if(loader!=ClassLoader.getSystemClassLoader())return MatchPlan.miss(id()+": non-system guard carrier");
@@ -146,7 +156,8 @@ public final class SharedStatePatches implements Opcodes {
                 &&n.methods.stream().filter(m->!m.name.startsWith("<")).count()==FLAG_OPS.size()
                 &&n.methods.stream().filter(m->!m.name.startsWith("<")).allMatch(m->FLAG_OPS.contains(m.name+m.desc)&&(m.access&(ACC_STATIC|ACC_ABSTRACT|ACC_NATIVE))==0);
             if(SHIP.equals(owner))return n.fields.stream().filter(f->f.name.equals("shipTarget")&&f.desc.equals(SD)&&(f.access&(ACC_STATIC|ACC_FINAL))==0).count()==1
-                &&total(n,GETFIELD,SHIP,"shipTarget",SD)>0&&total(n,PUTFIELD,SHIP,"shipTarget",SD)>0;
+                &&total(n,GETFIELD,SHIP,"shipTarget",SD)>0&&total(n,PUTFIELD,SHIP,"shipTarget",SD)>0
+                &&aiFlagsMethod(n)!=null&&(rawGetAIFlags(n)||patchedGetAIFlags(n));
             if (PROFILER.equals(owner)) return profileMethods(n).size() == 2;
             if (ENTITY.equals(owner)) {
                 MethodNode m = method(n, "getExactBounds", boundsGet);
@@ -175,7 +186,7 @@ public final class SharedStatePatches implements Opcodes {
         public void apply(ClassNode n, MatchPlan plan) {
             var profile=VersionProfile.current();
             String ai=helper(profile), bounds=bounds(profile), boundsGet="()L"+bounds+";";
-            if (!shape(n)) throw new IllegalStateException(id());
+            if (!shape(n) || (SHIP.equals(owner) && !rawGetAIFlags(n))) throw new IllegalStateException(id());
             if(helperGuard())patchFallback(flagshipFallback(n));
             if(FLAGS.equals(owner)){
                 for(var m:n.methods){
@@ -211,6 +222,13 @@ public final class SharedStatePatches implements Opcodes {
                 return;
             }
             if(SHIP.equals(owner)){
+                // Same Ship carrier as the required guard. Keep a single legitimate owner; frozen
+                // render diagnostics revalidate their independent executable projection on this class.
+                var dynamic=new DynamicFastPatch(SHIP);
+                if(!mode.pinnedShip && dynamic.targetCandidateFilter(n.name)){
+                    var dp=dynamic.inspect(n);
+                    if(dp.matched())dynamic.apply(n,dp);
+                }
                 n.fields.stream().filter(f->f.name.equals("shipTarget")&&f.desc.equals(SD)).findFirst().orElseThrow().access|=ACC_VOLATILE;
                 for(MethodNode m:n.methods){
                     if(m.name.equals("<init>")||m.name.equals("<clinit>"))continue;
@@ -233,6 +251,25 @@ public final class SharedStatePatches implements Opcodes {
                         }
                     }
                 }
+                MethodNode flags=aiFlagsMethod(n);
+                if(flags==null||!rawGetAIFlags(n))throw new IllegalStateException(id());
+                LabelNode original=new LabelNode(), hit=new LabelNode();
+                InsnList gate=new InsnList();
+                gate.add(new FieldInsnNode(GETSTATIC,W4,"FROZEN_ACTIVE","Z"));
+                gate.add(new JumpInsnNode(IFEQ,original));
+                gate.add(new VarInsnNode(ALOAD,0));
+                gate.add(new MethodInsnNode(INVOKESTATIC,W4,"lookupFrozenAiFlags",FROZEN_AI_FLAGS_DESC,false));
+                gate.add(new InsnNode(DUP));
+                gate.add(new FieldInsnNode(GETSTATIC,W4,"NO_FLAGS_SNAPSHOT","Ljava/lang/Object;"));
+                gate.add(new JumpInsnNode(IF_ACMPNE,hit));
+                gate.add(new InsnNode(POP));
+                gate.add(new JumpInsnNode(GOTO,original));
+                gate.add(hit);
+                gate.add(new TypeInsnNode(CHECKCAST,FLAGS));
+                gate.add(new InsnNode(ARETURN));
+                gate.add(original);
+                flags.instructions.insert(gate);
+                flags.maxStack=Math.max(flags.maxStack,4);
                 return;
             }
             if (PROFILER.equals(owner)) {
@@ -299,7 +336,8 @@ public final class SharedStatePatches implements Opcodes {
                 &&calls(n,"foreignGetCustom","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")==1;
             if(SHIP.equals(owner))return n.fields.stream().anyMatch(f->f.name.equals("shipTarget")&&f.desc.equals(SD)&&(f.access&ACC_VOLATILE)!=0)
                 &&calls(n,"beforeShipTargetWrite","(Ljava/lang/Object;Ljava/lang/Object;)V")>0
-                &&calls(n,"afterShipTargetRead","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")>0;
+                &&calls(n,"afterShipTargetRead","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")>0
+                &&verifyGetAIFlagsPatched(n);
             if (PROFILER.equals(owner)) return profileMethods(n).stream().allMatch(m -> hasCall(m, RT, "parallelCall", "()Z"));
             if (ENTITY.equals(owner)) return hasCall(method(n, "getExactBounds", boundsGet), RT,
                     "boundsView", "(Ljava/lang/Object;)Ljava/lang/Object;");
@@ -366,6 +404,63 @@ public final class SharedStatePatches implements Opcodes {
         for (AbstractInsnNode i : m.instructions) if (i instanceof MethodInsnNode call &&
             call.owner.equals(owner) && call.name.equals(name) && call.desc.equals(d)) return true;
         return false;
+    }
+    private static MethodNode aiFlagsMethod(ClassNode n) {
+        var ms=n.methods.stream().filter(m->m.name.equals("getAIFlags")&&m.desc.equals("()L"+FLAGS+";")).toList();
+        return ms.size()==1&&(ms.get(0).access&(ACC_STATIC|ACC_ABSTRACT))==0?ms.get(0):null;
+    }
+    private static List<AbstractInsnNode> opcodes(MethodNode m) {
+        return java.util.Arrays.stream(m.instructions.toArray()).filter(i->i.getOpcode()>=0).toList();
+    }
+    private static boolean isAiFlagsField(AbstractInsnNode i, String name, String d) {
+        return i instanceof FieldInsnNode f&&f.getOpcode()==GETSTATIC&&W4.equals(f.owner)
+            &&f.name.equals(name)&&f.desc.equals(d);
+    }
+    private static boolean isAiFlagsCall(AbstractInsnNode i, String name, String d) {
+        return i instanceof MethodInsnNode c&&c.getOpcode()==INVOKESTATIC&&W4.equals(c.owner)
+            &&c.name.equals(name)&&c.desc.equals(d)&&!c.itf;
+    }
+    private static boolean isHelperAiFlagsCall(AbstractInsnNode i, String ai) {
+        return i instanceof MethodInsnNode c&&c.getOpcode()==INVOKESTATIC&&c.owner.equals(ai)
+            &&c.desc.equals("("+SD+")L"+FLAGS+";")&&!c.itf;
+    }
+    private static boolean isAloadZero(AbstractInsnNode i) {
+        return i instanceof VarInsnNode v&&v.getOpcode()==ALOAD&&v.var==0;
+    }
+    private static boolean rawGetAIFlags(ClassNode n) {
+        MethodNode m=aiFlagsMethod(n);
+        if(m==null)return false;
+        var ins=opcodes(m);
+        return ins.size()==3&&isAloadZero(ins.get(0))
+            &&isHelperAiFlagsCall(ins.get(1),helper(VersionProfile.current()))
+            &&ins.get(2).getOpcode()==ARETURN;
+    }
+    private static boolean patchedGetAIFlags(ClassNode n) {
+        MethodNode m=aiFlagsMethod(n);
+        if(m==null)return false;
+        var ins=opcodes(m);
+        if(ins.size()!=14)return false;
+        int[] expected={GETSTATIC,IFEQ,ALOAD,INVOKESTATIC,DUP,GETSTATIC,IF_ACMPNE,POP,GOTO,CHECKCAST,ARETURN,ALOAD,INVOKESTATIC,ARETURN};
+        for(int i=0;i<expected.length;i++)if(ins.get(i).getOpcode()!=expected[i])return false;
+        return isAiFlagsField(ins.get(0),"FROZEN_ACTIVE","Z")
+            &&isAiFlagsField(ins.get(5),"NO_FLAGS_SNAPSHOT","Ljava/lang/Object;")
+            &&isAiFlagsCall(ins.get(3),"lookupFrozenAiFlags",FROZEN_AI_FLAGS_DESC)
+            &&ins.get(9) instanceof TypeInsnNode t&&t.desc.equals(FLAGS)
+            &&isAloadZero(ins.get(2))&&isAloadZero(ins.get(11))
+            &&isHelperAiFlagsCall(ins.get(12),helper(VersionProfile.current()));
+    }
+    private static boolean verifyGetAIFlagsPatched(ClassNode n) {
+        MethodNode m=aiFlagsMethod(n);
+        if(m==null)return false;
+        String ai=helper(VersionProfile.current());
+        int lookups=0,helpers=0,frozen=0,marker=0;
+        for(AbstractInsnNode i:opcodes(m)){
+            if(isAiFlagsCall(i,"lookupFrozenAiFlags",FROZEN_AI_FLAGS_DESC))lookups++;
+            if(isHelperAiFlagsCall(i,ai))helpers++;
+            if(isAiFlagsField(i,"FROZEN_ACTIVE","Z"))frozen++;
+            if(isAiFlagsField(i,"NO_FLAGS_SNAPSHOT","Ljava/lang/Object;"))marker++;
+        }
+        return opcodes(m).size()>=14&&lookups==1&&helpers==1&&frozen==1&&marker==1;
     }
     private static MethodInsnNode call(String name, String d) {
         return new MethodInsnNode(INVOKESTATIC, RT, name, d, false);

@@ -12,6 +12,22 @@ import java.util.HashMap;
  * Actor admission is necessary but not sufficient for whole-ship AI execution. */
 public final class DualLaneGate {
     static final String C="com.fs.starfarer.combat.", SHIP=C+"entities.Ship", BASIC=C+"ai.BasicShipAI", FIGHTER=C+"ai.FighterAI";
+    // Version-specific Weapon interface and the reviewed non-abstract stock implementations
+    // enumerated from the RC8/RC10 starfarer_obf.jar class headers (4 per version). No mod names.
+    static final String WEAPON8=C+"systems.o00O", WEAPON10=C+"systems.Q";
+    static final java.util.Set<String> STOCK_WEAPONS8=java.util.Set.of(
+        C+"ai.oOoO", C+"entities.ship.A.if", C+"entities.ship.A.oOoO", C+"entities.ship.A.return");
+    static final java.util.Set<String> STOCK_WEAPONS10=java.util.Set.of(
+        C+"ai.null", C+"entities.ship.oOOO.F", C+"entities.ship.oOOO.O0oOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO", C+"entities.ship.oOOO.void");
+    // Full names are javac constants, never assembled inside the per-actor walk.
+    private static final String LISTENER8=C+"O", LISTENER10=C+"while",
+        MOTE8=C+"ai.system.b", MOTE10=C+"ai.system.c",
+        TEMP8=C+"ai.system.X", TEMP10=C+"ai.system.o0Oo",
+        DRONE8=C+"ai.system.oO0o", DRONE10=C+"ai.system.dosuper",
+        BAY8=C+"entities.ship.A.C", BAY10=C+"entities.ship.oOOO.C",
+        EVAL8=C+"ai.ooOO", EVAL10=C+"ai.Object",
+        GUN8=C+"ai.private", GUN10=C+"ai.O00O",
+        TIME8=C+"entities.ship.o0OO", TIME10=C+"entities.ship.E";
     private static final ClassValue<VersionProfile> PROFILES=new ClassValue<>(){
         @Override protected VersionProfile computeValue(Class<?> type){
             return VersionProfile.detect(type.getClassLoader());
@@ -19,7 +35,7 @@ public final class DualLaneGate {
     };
     static boolean rc10(Object o){return PROFILES.get(o.getClass()).isRc10();}
     static String profile(Object o,String rc8,String rc10){return rc10(o)?rc10:rc8;}
-    private static String listener(Object o){return C+profile(o,"O","while");}
+    private static String listener(Object o){return profile(o,LISTENER8,LISTENER10);}
     private static final ClassValue<HashMap<String,Field>> FIELDS=new ClassValue<>(){
         @Override protected HashMap<String,Field> computeValue(Class<?> c){
             var out=new HashMap<String,Field>();for(Class<?> k=c;k!=null&&k!=Object.class;k=k.getSuperclass())
@@ -28,7 +44,25 @@ public final class DualLaneGate {
         }
     };
     static Field field(Object a,String name) throws NoSuchFieldException{
-        Field f=FIELDS.get(a.getClass()).get(name);if(f==null)throw new NoSuchFieldException(name);return f;
+        Class<?> type=a.getClass();
+        var slots=StockFields.INDEX.get(type);
+        if(slots!=StockFields.OTHER){
+            Field f=slots.get(name);
+            if(f!=null&&(f.getName().equals(name)||frWingMembers(type,name,f)))return f;
+        }else{
+            var fields=FIELDS.get(type);
+            Field f=fields.get(name);
+            if(f!=null)return f; // Never override an exact generic lookup.
+            if(name.equals("new.super")&&type.getName().equals(C+"ai.M")){
+                Field alias=fields.get("new_super");
+                if(alias!=null&&frWingMembers(type,name,alias))return alias;
+            }
+        }
+        throw new NoSuchFieldException(name);
+    }
+    private static boolean frWingMembers(Class<?> type,String name,Field f){
+        return name.equals("new.super")&&type.getName().equals(C+"ai.M")&&f.getDeclaringClass()==type
+            &&f.getName().equals("new_super")&&f.getType()==java.util.List.class;
     }
     static Object get(Object a,String f)throws ReflectiveOperationException{return field(a,f).get(a);}
     static boolean exact(Object o,String name){return o!=null && o.getClass().getClassLoader()==ClassLoader.getSystemClassLoader() && name.equals(o.getClass().getName());}
@@ -37,8 +71,31 @@ public final class DualLaneGate {
         return a!=null&&src!=null&&a.getClass().getClassLoader()==anchor.getClassLoader()
             &&src.equals(a.getClass().getProtectionDomain().getCodeSource());
     }
+    private static final ClassValue<Field> SYSTEM_S_WEAPONS=new ClassValue<>(){@Override protected Field computeValue(Class<?> type){boolean isRc10=VersionProfile.detect(type.getClassLoader()).isRc10();String fn=isRc10?"\u00f5\u00d40000":"public.Object";try{Field f=type.getDeclaredField(fn);if(f.getType()!=java.util.List.class)return null;f.setAccessible(true);return f;}catch(ReflectiveOperationException|SecurityException failure){return null;}}};private static void appendUniqueWeapon(ArrayList<Object> out,Class<?> shipType,Object w){if(!reviewedStockWeapon(shipType,w))return;for(int i=0;i<out.size();i++)if(out.get(i)==w)return;out.add(w);}private static void collectExtraWeapons(ArrayList<Object> out,Object ship,Class<?> shipType){try{Object modules=get(ship,"modules");if(modules instanceof java.util.List<?> ml){for(int i=0;i<ml.size();i++)appendUniqueWeapon(out,shipType,ml.get(i));}}catch(ReflectiveOperationException|RuntimeException ignored){}collectSystemWeapons(out,ship,shipType,"system");collectSystemWeapons(out,ship,shipType,"phaseCloak");collectSystemWeapons(out,ship,shipType,"travelDrive");}private static void collectSystemWeapons(ArrayList<Object> out,Object ship,Class<?> shipType,String slot){try{Object sys=get(ship,slot);if(sys==null||!exact(sys,C+"systems.S"))return;Field f=SYSTEM_S_WEAPONS.get(sys.getClass());if(f==null)return;Object sw=f.get(sys);if(sw instanceof java.util.List<?> wl){for(int i=0;i<wl.size();i++)appendUniqueWeapon(out,shipType,wl.get(i));}}catch(ReflectiveOperationException|RuntimeException ignored){}}private static final ClassValue<Class<?>> WEAPON_INTERFACE=new ClassValue<>(){
+        @Override protected Class<?> computeValue(Class<?> shipType){
+            VersionProfile version=PROFILES.get(shipType);
+            if(version==VersionProfile.UNKNOWN)return null;
+            ClassLoader cl=shipType.getClassLoader();
+            try{
+                Class<?> itf=Class.forName(version.isRc10()?WEAPON10:WEAPON8,false,cl);
+                return itf.isInterface()&&itf.getClassLoader()==cl?itf:null;
+            }catch(ClassNotFoundException|LinkageError failure){return null;}
+        }
+    };
+    /** Reviewed stock weapon only: the version's Weapon interface, same loader/CodeSource as the
+     * exact stock ship, and one of the enumerated concrete stock implementations. */
+    static boolean reviewedStockWeapon(Class<?> shipType,Object weapon){
+        if(shipType==null||weapon==null)return false;
+        Class<?> itf=WEAPON_INTERFACE.get(shipType);
+        if(itf==null||!itf.isInstance(weapon)||!from(weapon,shipType))return false;
+        VersionProfile version=PROFILES.get(shipType);
+        java.util.Set<String> reviewed=version==VersionProfile.RC10?STOCK_WEAPONS10
+            :version==VersionProfile.RC8?STOCK_WEAPONS8:null;
+        return reviewed!=null&&reviewed.contains(weapon.getClass().getName());
+    }
     private static final String API="com.fs.starfarer.api.", REPO="com.fs.util.container.repo.ObjectRepository";
-    private static final java.util.Set<String> STOCK_RANGE_LISTENERS=java.util.Set.of(
+    // Shared with ShipWeaponSummaryRuntime.configure(...): exactly the 3 stock range listeners, no mod names.
+    static final java.util.Set<String> STOCK_RANGE_LISTENERS=java.util.Set.of(
         API+"impl.hullmods.BallisticRangefinder$RangefinderRangeModifier",
         API+"impl.hullmods.EnergyBoltCoherer$EnergyBoltCohererRangeModifier",
         API+"impl.hullmods.HighScatterAmp$HighScatterAmpRangeMod");
@@ -64,17 +121,25 @@ public final class DualLaneGate {
         }
     };
     static boolean safeListeners(Object ship,Object lm)throws ReflectiveOperationException{
+        return safeListeners(ship,lm,null);
+    }
+    static final class Why{
+        String reason; Object sample;
+        boolean reject(String key,Object who){reason=key;sample=who;return false;}
+        void clear(){reason=null;sample=null;}
+    }
+    static boolean safeListeners(Object ship,Object lm,Why why)throws ReflectiveOperationException{
         if(lm==null)return true;
-        if(!exact(lm,listener(ship)))return false;
+        if(!exact(lm,listener(ship)))return why!=null&&why.reject("basic_listeners",lm);
         Object repo=get(lm,profile(ship,"super","o00000"));
         if(repo==null)return true;
-        if(!exact(repo,REPO))return false;
+        if(!exact(repo,REPO))return why!=null&&why.reject("basic_listeners",repo);
         Object rawSet=get(repo,"forFastContains");
-        if(rawSet==null||rawSet.getClass()!=java.util.HashSet.class)return false;
+        if(rawSet==null||rawSet.getClass()!=java.util.HashSet.class)return why!=null&&why.reject("basic_listeners",rawSet);
         var set=(java.util.HashSet<?>)rawSet;
         if(set.isEmpty())return true;
         Class<?>[] ifaces=AI_LISTENER_IFACES.get(ship.getClass());
-        if(ifaces==null)return false;
+        if(ifaces==null)return why!=null&&why.reject("basic_listeners",lm);
         Class<?> anchor=FLAG_ANCHOR.get(ship.getClass());
         for(Object item:set){
             if(item==null)continue;
@@ -83,43 +148,166 @@ public final class DualLaneGate {
                 if(iface.isInstance(item)){aiReachable=true;break;}
             }
             if(!aiReachable)continue;
-            if(!STOCK_RANGE_LISTENERS.contains(item.getClass().getName())||!from(item,anchor))return false;
+            if(!STOCK_RANGE_LISTENERS.contains(item.getClass().getName())||!from(item,anchor))return why!=null&&why.reject("basic_listeners",item);
         }
         return true;
     }
+    // Per-ship listener classification (Wave 4 isolation). Any non-stock item that is
+    // reachable through one of the four listened interfaces is reported here; the
+    // runtime decides whether range-only ships can be frozen or must stay SAFE.
+    static final int LISTEN_RANGE=1, LISTEN_OP=2, LISTEN_UNSAFE=4;
+    // Bucket bits for the range listener interfaces: 1 = WeaponBaseRangeModifier (ifaces[1]),
+    // 2 = WeaponRangeModifier (ifaces[0]). Any non-stock range listener records its bucket even
+    // when the same item also implements an OP interface (mixed ship must still be frozen as a receiver).
+    static final int BUCKET_BASE_RANGE=1, BUCKET_RANGE=2;
+    static final class ListenerScan{
+        final int kinds,buckets;
+        ListenerScan(int kinds,int buckets){this.kinds=kinds;this.buckets=buckets;}
+    }
+    private static final ListenerScan NO_LISTENERS=new ListenerScan(0,0);
+    private static final ListenerScan UNSAFE_LISTENERS=new ListenerScan(LISTEN_UNSAFE,LISTEN_UNSAFE);
+    static ListenerScan scanListeners(Object ship,Object lm)throws ReflectiveOperationException{
+        if(lm==null)return NO_LISTENERS;
+        if(!exact(lm,listener(ship)))return UNSAFE_LISTENERS;
+        Object repo=get(lm,profile(ship,"super","o00000"));
+        if(repo==null)return UNSAFE_LISTENERS;
+        if(!exact(repo,REPO))return UNSAFE_LISTENERS;
+        Object rawSet=get(repo,"forFastContains");
+        if(rawSet==null||rawSet.getClass()!=java.util.HashSet.class)return UNSAFE_LISTENERS;
+        var set=(java.util.HashSet<?>)rawSet;
+        if(set.isEmpty())return NO_LISTENERS;
+        Class<?>[] ifaces=AI_LISTENER_IFACES.get(ship.getClass());
+        if(ifaces==null)return UNSAFE_LISTENERS;
+        Class<?> anchor=FLAG_ANCHOR.get(ship.getClass());
+        int kinds=0,buckets=0;
+        for(Object item:set){
+            if(item==null)continue;
+            boolean range=ifaces[0].isInstance(item)||ifaces[1].isInstance(item);
+            boolean op=ifaces[2].isInstance(item)||ifaces[3].isInstance(item);
+            if(!range&&!op)continue;
+            boolean stock=STOCK_RANGE_LISTENERS.contains(item.getClass().getName())&&from(item,anchor);
+            if(op)kinds|=LISTEN_OP; // none of the 3 stock range listeners implements an OP interface
+            if(range&&!stock){
+                kinds|=LISTEN_RANGE;
+                if(ifaces[1].isInstance(item))buckets|=BUCKET_BASE_RANGE;
+                if(ifaces[0].isInstance(item))buckets|=BUCKET_RANGE;
+            }
+        }
+        return new ListenerScan(kinds,buckets);
+    }
+    static int listenerKinds(Object ship,Object lm)throws ReflectiveOperationException{
+        return scanListeners(ship,lm).kinds;
+    }
+    static int listenerBuckets(Object ship,Object lm)throws ReflectiveOperationException{
+        return scanListeners(ship,lm).buckets;
+    }
+    /** Raw read of exact WeaponGroup.weapons; used only on owner thread before the wave. */
+    static ArrayList<Object> freezeWeapons(Object ship)throws ReflectiveOperationException{ArrayList<Object> out=freezeGroupWeapons(ship);collectExtraWeapons(out,ship,ship.getClass());return out;}private static ArrayList<Object> freezeGroupWeapons(Object ship)throws ReflectiveOperationException{
+        if(!exact(ship,SHIP))throw new IllegalStateException("freezeWeapons: exact Ship required");
+        ArrayList<Object> out=new ArrayList<>();
+        Object groups=get(ship,"groups");
+        if(groups==null||groups.getClass()!=ArrayList.class)
+            throw new IllegalStateException("freezeWeapons: groups must be a non-null ArrayList");
+        var list=(ArrayList<?>)groups;
+        Class<?> shipType=ship.getClass();
+        for(int i=0;i<list.size();i++){
+            Object g=list.get(i);
+            if(!exact(g,C+"systems.WeaponGroup"))
+                throw new IllegalStateException("freezeWeapons: non-exact WeaponGroup");
+            Object weapons=get(g,"weapons");
+            if(!(weapons instanceof java.util.List<?> wl))
+                throw new IllegalStateException("freezeWeapons: weapons must be a List");
+            for(Object w:wl){
+                if(!reviewedStockWeapon(shipType,w))
+                    throw new IllegalStateException("freezeWeapons: invalid weapon element");
+                out.add(w);
+            }
+        }
+        return out;
+    }
     // RC8 permits obfuscated fields with overlapping names and different descriptors.
-    private static final ClassValue<java.util.Map<String,Field>> TYPED=new ClassValue<>(){
-        protected java.util.Map<String,Field> computeValue(Class<?> c){
-            var map=new HashMap<String,Field>();
-            for(Class<?> k=c;k!=null&&k!=Object.class;k=k.getSuperclass())for(Field f:k.getDeclaredFields())
-                if(!Modifier.isStatic(f.getModifiers())&&f.trySetAccessible())map.put(k.getName()+"#"+f.getName()+":"+f.getType().getName(),f);
-            return map;
+    private static final class TypedFields extends HashMap<String,HashMap<String,HashMap<String,Field>>> {}
+    private static final ClassValue<TypedFields> TYPED=new ClassValue<>(){
+        protected TypedFields computeValue(Class<?> c){
+            var index=new TypedFields();
+            for(Class<?> k=c;k!=null&&k!=Object.class;k=k.getSuperclass()){
+                for(Field f:k.getDeclaredFields()){
+                    if(Modifier.isStatic(f.getModifiers())||!f.trySetAccessible())continue;
+                    index.computeIfAbsent(k.getName(),unused->new HashMap<>())
+                        .computeIfAbsent(f.getName(),unused->new HashMap<>()).put(f.getType().getName(),f);
+                }
+            }
+            return index;
         }
     };
     static Object typed(Object o,String owner,String name,String type)throws ReflectiveOperationException{
-        var f=TYPED.get(o.getClass()).get(owner+"#"+name+":"+type);if(f==null)throw new NoSuchFieldException(owner+"."+name+":"+type);
+        var slots=StockFields.INDEX.get(o.getClass());
+        if(slots!=StockFields.OTHER){
+            Field known=slots.get(name);
+            if(known!=null&&known.getName().equals(name)&&known.getDeclaringClass().getName().equals(owner)&&known.getType().getName().equals(type))
+                return known.get(o);
+            throw fieldMissing(owner,name,type);
+        }
+        var names=TYPED.get(o.getClass()).get(owner);
+        var types=names==null?null:names.get(name);
+        var f=types==null?null:types.get(type);
+        if(f==null)throw new NoSuchFieldException(owner+"."+name+":"+type);
         return f.get(o);
     }
+    private static NoSuchFieldException fieldMissing(String owner,String name,String type){
+        return new NoSuchFieldException(owner+"."+name+":"+type);
+    }
     static boolean stockScript(Object script,Object ship){
-        return script==null || script.getClass().getName().startsWith("com.fs.starfarer.")
+        boolean result=script==null || script.getClass().getName().startsWith("com.fs.starfarer.")
             &&!script.getClass().getName().equals(API+"impl.combat.MoteControlScript")
-            &&(from(script,ship.getClass())||from(script,FLAG_ANCHOR.get(ship.getClass())));
+            &&(from(script,ship.getClass())||from(script,FLAG_ANCHOR.get(ship.getClass())))
+            ||PureSystemScriptMode.ENABLED&&PureSystemScriptObserver.isProvenPure(script.getClass());
+        if(ParallelAiRuntime.SHADOW&&script!=null)ShadowDiag.noteScript(script.getClass(),result);
+        return result;
+    }
+    /**
+     * Independent gate for this ship's own ShipSystemStatsScript (raw system field).
+     * A non-stock/inaccessible stats script rejects the actor outright; deferral of the
+     * systemAI wrapper does not replace this premise.
+     */
+    static boolean systemStatsOk(Object ship, Why why)throws ReflectiveOperationException{
+        Object system=get(ship,"system");
+        if(system==null)return true;
+        if(!from(system,ship.getClass())||!system.getClass().getName().startsWith(C+"systems."))
+            return why!=null&&why.reject("basic_systemAI",system);
+        Object script=typed(system,C+"systems.F","\u00f800000",API+"plugins.ShipSystemStatsScript");
+        return stockScript(script,ship)||why!=null&&why.reject("basic_systemAI",script);
     }
     static boolean vanillaSystemAI(Object sys, Object ship)throws ReflectiveOperationException{
-        Object system=get(ship,"system");
-        if(system!=null){
-            if(!from(system,ship.getClass())||!system.getClass().getName().startsWith(C+"systems."))return false;
-            if(!stockScript(typed(system,C+"systems.F","\u00f800000",API+"plugins.ShipSystemStatsScript"),ship))return false;
-        }
+        return vanillaSystemAI(sys,ship,null);
+    }
+    /**
+     * True when a stock systemAI wrapper (do$1 / oO0O$1) carries a non-stock ShipSystemAIScript.
+     * Read-only: reads the raw õõO000 field without calling getAIScript()/getScript().
+     */
+    static boolean canDeferSystemAi(Object sys,Object ship)throws ReflectiveOperationException{
+        if(sys==null||ship==null)return false;
+        String name=sys.getClass().getName();
+        if(!from(sys,ship.getClass()))return false;
+        if(!name.equals(profile(ship,"com.fs.starfarer.loading.specs.do$1","com.fs.starfarer.loading.specs.oO0O$1")))return false;
+        Object script;
+        try{
+            script=typed(sys,name,"\u00f5\u00f5O000",API+"combat.ShipSystemAIScript");
+        }catch(ReflectiveOperationException wrongShape){return false;}
+        if(script==null)return false;
+        return !stockScript(script,ship);
+    }
+    private static boolean vanillaSystemAI(Object sys,Object ship,Why why)throws ReflectiveOperationException{
         if(sys==null)return true;
         String name=sys.getClass().getName();
         if(!from(sys,ship.getClass())||!name.startsWith(C+"ai.system.")
-            ||name.equals(C+"ai.system."+profile(ship,"b","c")) // MoteControl shared engine customData
-            ||name.equals(C+"ai.system."+profile(ship,"X","o0Oo")))return false; // tempLAS mutates range modifiers on a ship visible to others
-        return !name.equals(C+"ai.system."+profile(ship,"oO0o","dosuper"))||stockScript(typed(sys,name,"\u00f8\u00f4O000",API+"impl.combat.DroneStrikeStatsAIInfoProvider"),ship);
+            ||name.equals(profile(ship,MOTE8,MOTE10)) // MoteControl shared engine customData
+            ||name.equals(profile(ship,TEMP8,TEMP10)))return why!=null&&why.reject("basic_systemAI",sys); // tempLAS mutates range modifiers on a ship visible to others
+        if(!name.equals(profile(ship,DRONE8,DRONE10)))return true;
+        Object provider=typed(sys,name,"\u00f8\u00f4O000",API+"impl.combat.DroneStrikeStatsAIInfoProvider");return stockScript(provider,ship)||why!=null&&why.reject("basic_systemAI",provider);
     }
     static boolean stockFlagsAI(Object ai){return exact(ai,BASIC)||exact(ai,FIGHTER)||exact(ai,C+"ai.system.drones.DroneAI");}
-    private static String bayType(Object wing){return C+"entities.ship."+profile(wing,"A.C","oOOO.C");}
+    private static String bayType(Object wing){return profile(wing,BAY8,BAY10);}
     static boolean cleanCarrier(Object wing)throws ReflectiveOperationException{
         if(!exact(wing,C+"ai.M"))return false;
         Object carrier=get(wing,profile(wing,"o00000","super"));
@@ -149,35 +337,103 @@ public final class DualLaneGate {
         }
     };
     static void prewarmNonAiFlags(Object e)throws ReflectiveOperationException{
-        if(exact(e,SHIP)&&get(e,"ai")==null&&!field(e,"isDrone").getBoolean(e))
+        if(exact(e,SHIP))prewarmSaved(e,get(e,"ai"));
+    }
+    static void prewarmSaved(Object e,Object ai)throws ReflectiveOperationException{
+        if(exact(e,SHIP)&&ai==null&&!field(e,"isDrone").getBoolean(e))
             FLAG_LOOKUP.get(e.getClass()).invoke(e);
+    }
+    /**
+     * Wave-front owner prewarm with an explicit engine. A no-AI ship's vanilla getAIFlags()
+     * lazily writes CombatEngine.customData ("nonAI_SAIF_"), so under per-ship isolation the
+     * custom-data map must be proven non-null before prewarming; otherwise fail closed so
+     * prepare() aborts the parallel wave and falls back to the serial gate. With isolation
+     * OFF, keep the old behavior exactly: skip no-AI drones and prewarm other no-AI ships.
+     */
+    static void prewarmSaved(Object engine,Object e,Object ai)throws ReflectiveOperationException{
+        if(!exact(e,SHIP)||ai!=null)
+            return;
+        boolean drone=field(e,"isDrone").getBoolean(e);
+        if(!Wave4IsolationRuntime.enabled()){
+            if(drone)return;
+            FLAG_LOOKUP.get(e.getClass()).invoke(e);
+            return;
+        }
+        Object data;
+        try{data=engine.getClass().getMethod("getCustomData").invoke(engine);}
+        catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable){
+            throw new IllegalStateException("wave4 prewarm customData unavailable",unavailable);
+        }
+        if(data==null)throw new IllegalStateException("wave4 prewarm customData unavailable");
+        FLAG_LOOKUP.get(e.getClass()).invoke(e);
     }
     static final class ForeignFlags {
         final java.util.HashSet<Integer> foreignOwners=new java.util.HashSet<>(), droneOwners=new java.util.HashSet<>();
         boolean unknown, foreignRangeListener;
-        void clear(){foreignOwners.clear();droneOwners.clear();unknown=false;foreignRangeListener=false;}
+        private Class<?> rangeSource,unknownSource;
+        private final HashMap<Integer,Class<?>> sides=ParallelAiRuntime.MEASURE?new HashMap<>():null,
+                drones=ParallelAiRuntime.MEASURE?new HashMap<>():null;
+        private final Why rangeWhy=ParallelAiRuntime.MEASURE?new Why():null;
+        void unknown(Object e){
+            if(Wave4IsolationRuntime.enabled()){
+                // Per-ship isolation: an unreadable ship only stays SAFE itself.
+                Wave4IsolationRuntime.noteListenerKinds(e,Wave4IsolationRuntime.KIND_UNSAFE);
+                return;
+            }
+            unknown=true;if(ParallelAiRuntime.MEASURE&&unknownSource==null)unknownSource=e.getClass();
+        }
+        void clear(){foreignOwners.clear();droneOwners.clear();unknown=false;foreignRangeListener=false;if(ParallelAiRuntime.MEASURE){sides.clear();drones.clear();rangeSource=unknownSource=null;rangeWhy.clear();}}
         void observe(Object e)throws ReflectiveOperationException{
+            observe(e,exact(e,SHIP)?get(e,"ai"):null);
+        }
+        void observe(Object e,Object savedAi)throws ReflectiveOperationException{
             boolean vanilla=exact(e,SHIP);
             if(!vanilla&&!subclassShip(e))return;
+            if(Wave4IsolationRuntime.enabled()){
+                // Wave 4 isolation: classify listeners per ship only. Never set the
+                // owner-wide foreignRangeListener / foreignOwners / droneOwners bans.
+                if(!vanilla){
+                    // Arbitrary Ship subclasses are unknown receiver shapes: fail closed.
+                    Wave4IsolationRuntime.noteListenerKinds(e,Wave4IsolationRuntime.KIND_UNSAFE);
+                    if(ParallelAiRuntime.MEASURE&&rangeSource==null)rangeSource=e.getClass();
+                    return;
+                }
+                try{
+                    Object lm=get(e,"listenerManager");
+                    ListenerScan scan=scanListeners(e,lm);
+                    if(scan.kinds==LISTEN_UNSAFE){
+                        Wave4IsolationRuntime.noteListenerKinds(e,Wave4IsolationRuntime.KIND_UNSAFE);
+                    }else if(scan.kinds!=0||scan.buckets!=0){
+                        Wave4IsolationRuntime.noteListenerKinds(e,scan.kinds,scan.buckets);
+                    }
+                    if(ParallelAiRuntime.MEASURE&&(scan.kinds!=0||scan.buckets!=0)&&rangeSource==null)rangeSource=e.getClass();
+                }catch(ReflectiveOperationException|RuntimeException|LinkageError failure){
+                    Wave4IsolationRuntime.noteListenerKinds(e,Wave4IsolationRuntime.KIND_UNSAFE);
+                    if(ParallelAiRuntime.MEASURE&&rangeSource==null)rangeSource=e.getClass();
+                }
+                return;
+            }
             Object lm;
             if(vanilla){
                 lm=get(e,"listenerManager");
             }else{
                 if(!inherited(e,"getListenerManager")||!inherited(e,"getListeners")||!inherited(e,"hasListenerOfClass")){
-                    foreignRangeListener=true;lm=null;
+                    if(ParallelAiRuntime.MEASURE&&!foreignRangeListener)rangeSource=e.getClass();foreignRangeListener=true;lm=null;
                 }else{
                     lm=typed(e,SHIP,"listenerManager",listener(e));
                 }
             }
-            if(!foreignRangeListener&&!safeListeners(e,lm))foreignRangeListener=true;
+            if(!foreignRangeListener&&!safeListeners(e,lm,rangeWhy)){
+                foreignRangeListener=true;if(ParallelAiRuntime.MEASURE){rangeSource=rangeWhy.sample==null?e.getClass():rangeWhy.sample.getClass();rangeWhy.clear();}
+            }
             Object ai;boolean drone;int side;
             if(vanilla){
-                ai=get(e,"ai");if(stockFlagsAI(ai))return;
+                ai=savedAi;if(stockFlagsAI(ai))return;
                 drone=field(e,"isDrone").getBoolean(e);side=field(e,"owner").getInt(e);
             }else{
                 // For inherited RC8 methods do not read possibly shadowing subclass fields.
                 // A custom getAI/flags body remains unsafe even if the raw ai looks stock.
-                if(!inherited(e,"isDrone")||!inherited(e,"getOwner")){unknown=true;return;}
+                if(!inherited(e,"isDrone")||!inherited(e,"getOwner")){unknown(e);return;}
                 ai=typed(e,C+"entities.BaseEntity","ai",C+"ai.AI");
                 if(inherited(e,"getAI")&&inherited(e,"getAIFlags")&&stockFlagsAI(ai))return;
                 drone=(Boolean)typed(e,SHIP,"isDrone","boolean");
@@ -189,43 +445,79 @@ public final class DualLaneGate {
             if(vanilla&&ai==null&&!drone)return;
             foreignOwners.add(side);
             if(drone)droneOwners.add(side);
+            if(ParallelAiRuntime.MEASURE){
+                Class<?> source=vanilla&&ai!=null?ai.getClass():e.getClass();
+                sides.putIfAbsent(side,source);if(drone)drones.putIfAbsent(side,source);
+            }
         }
         private static boolean inherited(Object e,String method)throws NoSuchMethodException{
             Class<?> k=e.getClass().getMethod(method).getDeclaringClass();
             return k.getClassLoader()==ClassLoader.getSystemClassLoader()&&(k.getName().equals(SHIP)||k.getName().equals(C+"entities.BaseEntity"));
         }
-        boolean permits(Object ship,Object ai)throws ReflectiveOperationException{
-            if(foreignRangeListener)return false;
+        boolean permits(Object ship,Object ai)throws ReflectiveOperationException{return permits(ship,ai,null);}
+        boolean permits(Object ship,Object ai,Why d)throws ReflectiveOperationException{
+            if(!Wave4IsolationRuntime.enabled()){
+            if(foreignRangeListener)return d!=null&&d.reject("basic_foreign_unknown",rangeSource);
             if(!unknown&&foreignOwners.isEmpty())return true;
             int side=field(ship,"owner").getInt(ship);
-            // A ship subclass may override the receiver checks; a fighter with a verified wing
-            // still doesn't enter the BasicShipAI generic selection loop.
             if(exact(ai,BASIC)){
-                if(unknown||foreignOwners.contains(side)||droneOwners.size()>1
-                    ||droneOwners.size()==1&&!droneOwners.contains(side))return false;
+                if(unknown)return d!=null&&d.reject("basic_foreign_unknown",unknownSource);
+                if(foreignOwners.contains(side))return d!=null&&d.reject("basic_foreign_side",sides.get(side));
+                if(droneOwners.size()>1||droneOwners.size()==1&&!droneOwners.contains(side)){
+                    if(d!=null)for(var entry:drones.entrySet())if(entry.getKey()!=side)return d.reject("basic_foreign_enemyDrone",entry.getValue());
+                    return false;
+                }
             }
-            if(exact(get(ai,"shieldAI"),C+"ai.null"))return false;
+            }
+            Object shield=get(ai,"shieldAI");
+            if(exact(shield,C+"ai.null"))return d!=null&&d.reject("basic_foreign_shieldAI",shield);
             Object sys=get(ai,"systemAI");if(sys!=null){
-                String n=sys.getClass().getName().substring((C+"ai.system.").length());
-                if(n.equals("C")||(rc10(ship)? n.equals("supersuper")||n.equals("U")||n.equals("A")||n.startsWith("A$") : n.equals("T")||n.equals("ooOo")||n.startsWith("oOOOOO")))return false;
+                String sysName=sys.getClass().getName();
+                String sysPrefix=C+"ai.system.";
+                if(sysName.startsWith(sysPrefix)){
+                    String n=sysName.substring(sysPrefix.length());
+                    if(n.equals("C")||(rc10(ship)? n.equals("supersuper")||n.equals("U")||n.equals("A")||n.startsWith("A$") : n.equals("T")||n.equals("ooOo")||n.startsWith("oOOOOO")))return d!=null&&d.reject("basic_foreign_systemAI",sys);
+                }
             }
             return true;
         }
     }
-    static boolean actor(Object ship,Object ai,Object player,Object shuttle)throws ReflectiveOperationException{
-        if(ship==player||ship==shuttle||!exact(ship,SHIP)||!exact(ai,BASIC)&&!exact(ai,FIGHTER))return false;
-        if(ai.getClass().getProtectionDomain().getCodeSource()==null||!ai.getClass().getProtectionDomain().getCodeSource().equals(ship.getClass().getProtectionDomain().getCodeSource()))return false;
-        if(!noChildren(ship)||get(ship,"ai")!=ai||get(ai,"ship")!=ship||!safeListeners(ship,get(ship,"listenerManager"))||get(ship,"station")!=null||field(ship,"isStation").getBoolean(ship)
-            ||field(ship,"isHulk").getBoolean(ship)||field(ship,"phased").getBoolean(ship)||get(ship,"phaseCloak")!=null)return false;
-        // Allow stock vanilla system AI classes from the same core CodeSource; route Mod ShipSystemAIScript adapters to Safe Lane.
-        if(!vanillaSystemAI(get(ai,"systemAI"),ship)||!exact(get(ai,"attackAI"),C+"ai.attack.AttackAIModule")||!exact(get(ai,"threatEvalAI"),C+"ai.D"))return false;
-        if(exact(ai,FIGHTER)&&(!cleanCarrier(get(ship,"wing"))||wing(ai,ship)==null))return false;
-        if(exact(ai,BASIC)&&!exact(get(ai,"eval"),C+"ai."+profile(ship,"ooOO","Object")))return false;
-        Object groups=get(ship,"groups");if(groups==null||groups.getClass()!=ArrayList.class)return false;
+    static boolean actor(Object ship,Object ai,Object player,Object shuttle)throws ReflectiveOperationException{return actor(ship,ai,player,shuttle,null);}
+    static boolean actor(Object ship,Object ai,Object player,Object shuttle,Why d)throws ReflectiveOperationException{
+        return actorSaved(ship,ai,player,shuttle,d,exact(ship,SHIP)?get(ship,"ai"):null,exact(ship,SHIP)?get(ship,"wing"):null);
+    }
+    static boolean actorSaved(Object ship,Object ai,Object player,Object shuttle,Why d,Object shipAi,Object shipWing)throws ReflectiveOperationException{
+        if(ship==player||ship==shuttle)return d!=null&&d.reject("basic_playerOrShuttle",ship);
+        if(!exact(ship,SHIP)||!exact(ai,BASIC)&&!exact(ai,FIGHTER))return d!=null&&d.reject("mod_ai",ai);
+        if(ai.getClass().getProtectionDomain().getCodeSource()==null||!ai.getClass().getProtectionDomain().getCodeSource().equals(ship.getClass().getProtectionDomain().getCodeSource()))
+            return d!=null&&d.reject("mod_ai",ai);
+        if(!noChildren(ship))return d!=null&&d.reject("basic_children",ship);
+        if(shipAi!=ai||get(ai,"ship")!=ship)return d!=null&&d.reject("basic_exception",ai);
+        if(Wave4IsolationRuntime.enabled()){
+            int kinds=listenerKinds(ship,get(ship,"listenerManager"));
+            if(kinds!=0&&!(kinds==LISTEN_RANGE&&Wave4IsolationRuntime.willFreezeRange(ship)))
+                return d!=null&&d.reject("basic_listeners",get(ship,"listenerManager"));
+        }else if(!safeListeners(ship,get(ship,"listenerManager"),d))return false;
+        if(get(ship,"station")!=null||field(ship,"isStation").getBoolean(ship)||field(ship,"isHulk").getBoolean(ship))return d!=null&&d.reject("basic_stationOrHulk",ship);
+        if(field(ship,"phased").getBoolean(ship))return d!=null&&d.reject("basic_phased",ship);
+        Object cloak=get(ship,"phaseCloak");if(cloak!=null)return d!=null&&d.reject("basic_phaseCloak",cloak);
+        Object bounds=get(ship,"bounds");if(!SharedStateRuntime.canCloneBounds(bounds))return d!=null&&d.reject("basic_bounds",bounds);
+        Object systemAi=get(ai,"systemAI");
+        if(!systemStatsOk(ship,d))return false;
+        if(!vanillaSystemAI(systemAi,ship,d)){
+            if(!(exact(ai,BASIC)&&Wave4IsolationRuntime.systemAiDeferralActive()&&canDeferSystemAi(systemAi,ship)))
+                return d!=null&&d.reject("basic_systemAI",systemAi);
+            Wave4IsolationRuntime.markNeedsDeferredSystemAi(ship);
+        }
+        Object attack=get(ai,"attackAI");if(!exact(attack,C+"ai.attack.AttackAIModule"))return d!=null&&d.reject("basic_attackOrThreatOrEval",attack);
+        Object threat=get(ai,"threatEvalAI");if(!exact(threat,C+"ai.D"))return d!=null&&d.reject("basic_attackOrThreatOrEval",threat);
+        if(exact(ai,FIGHTER)&&(!cleanCarrier(shipWing)||shipWing==null||get(ai,"wing")!=shipWing))return d!=null&&d.reject("fighter_actor",ship);
+        if(exact(ai,BASIC)){Object eval=get(ai,"eval");if(!exact(eval,profile(ship,EVAL8,EVAL10)))return d!=null&&d.reject("basic_attackOrThreatOrEval",eval);}
+        Object groups=get(ship,"groups");if(groups==null||groups.getClass()!=ArrayList.class)return d!=null&&d.reject("basic_weaponGroups",groups);
         var list=(ArrayList<?>)groups;for(int i=0;i<list.size();i++){
-            Object g=list.get(i);if(!exact(g,C+"systems.WeaponGroup"))return false;
-            Object ais=get(g,"ais");if(ais==null||ais.getClass()!=ArrayList.class)return false;
-            var plugins=(ArrayList<?>)ais;for(int j=0;j<plugins.size();j++){Object p=plugins.get(j);if(p!=null&&!exact(p,C+"ai."+profile(ship,"private","O00O")))return false;}
+            Object g=list.get(i);if(!exact(g,C+"systems.WeaponGroup"))return d!=null&&d.reject("basic_weaponGroups",g);
+            Object ais=get(g,"ais");if(ais==null||ais.getClass()!=ArrayList.class)return d!=null&&d.reject("basic_weaponGroups",ais);
+            var plugins=(ArrayList<?>)ais;for(int j=0;j<plugins.size();j++){Object p=plugins.get(j);if(p!=null&&!exact(p,profile(ship,GUN8,GUN10)))return d!=null&&d.reject("basic_weaponGroups",p);}
         }return true;
     }
     static boolean paused(Object engine)throws ReflectiveOperationException{
@@ -233,7 +525,7 @@ public final class DualLaneGate {
     }
     static boolean vanillaTime(Object ship)throws ReflectiveOperationException{
         Object stats=get(ship,"stats");
-        if(!exact(stats,C+"entities.ship."+profile(ship,"o0OO","E")))return false;
+        if(!exact(stats,profile(ship,TIME8,TIME10)))return false;
         Object stat=get(stats,"\u00f5o0000");
         return exact(stat,"com.fs.starfarer.api.combat.MutableStat")
             && !field(stat,"needsRecompute").getBoolean(stat)

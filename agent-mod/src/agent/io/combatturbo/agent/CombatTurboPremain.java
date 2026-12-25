@@ -36,11 +36,14 @@ public final class CombatTurboPremain {
     private static final String CONFLICT_PROPERTY="io.combatturbo.conflictDisabled";
     private static final String CODE_PROPERTY="io.combatturbo.conflictCode";
     private static final String DETAIL_PROPERTY="io.combatturbo.conflictDetail";
+    static final String DIAG_MOD_CONFLICTS_PROPERTY="io.combatturbo.diag.modConflicts";
     private static final AtomicBoolean LOADED=new AtomicBoolean();
     private static volatile boolean conflictDisabled;
+    private static volatile Path detectedModsDir;
     private static final String[] STARCORE_TOKENS={"galaxy-kernel","galaxy_kernel","starcore","star-core","star_core"};
     private static final String[] SSOPTIMIZER_TOKENS={"ssoptimizer","ss-optimizer","ss_optimizer"};
-    private record AgentHit(String token,String source){}
+    private record AgentHit(String token,String source,String jarPath){}
+    private record ConflictInfo(String code,String detail,String jarPath){}
 
     public static void premain(String options,Instrumentation inst){
         try{
@@ -50,6 +53,13 @@ public final class CombatTurboPremain {
             return;
         }
         AgentMain.runPremain(options,inst);
+    }
+
+    static void setRoot(Path root){
+        try{
+            Path mods=locateModsDir(root);
+            if(mods!=null)detectedModsDir=mods;
+        }catch(Throwable ignored){}
     }
 
     /** Shared guard for the public premain and direct AgentMain entry. */
@@ -62,35 +72,43 @@ public final class CombatTurboPremain {
             return false;
         }
         if(Boolean.getBoolean(LOADED_PROPERTY)||!LOADED.compareAndSet(false,true)){
-            latchConflict(options,"duplicate","Combat Turbo agent is already loaded in this JVM");
+            latchConflict(options,"duplicate","Combat Turbo agent is already loaded in this JVM",null);
             return false;
         }
         System.setProperty(LOADED_PROPERTY,"true");
-        String[] conflict=detectConflict();
+        ConflictInfo conflict=detectConflict();
         if(conflict!=null){
-            latchConflict(options,conflict[0],conflict[1]);
+            latchConflict(options,conflict.code(),conflict.detail(),conflict.jarPath());
             return false;
         }
         return true;
     }
 
-    private static void latchConflict(String options,String code,String detail){
+    private static void latchConflict(String options,String code,String detail,String jarPath){
         conflictDisabled=true;
         System.setProperty(CONFLICT_PROPERTY,"true");
         System.setProperty(CODE_PROPERTY,code);
         System.setProperty(DETAIL_PROPERTY,detail);
         System.setProperty("io.combatturbo.inactiveReason",code+": "+detail);
+        try{
+            Path mods=detectedModsDir!=null?detectedModsDir:locateModsDir(agentRoot(CombatTurboPremain.class));
+            String resolved=jarPath!=null&&!jarPath.isBlank()?resolveModNameForJar(jarPath,mods):code;
+            TurboRuntime.recordModConflict("PREMAIN_AGENT",resolved,"premain",code+": "+detail);
+        }catch(Throwable ignored){}
         writeError(options,code,detail);
     }
 
     static void resetForTests(){
         LOADED.set(false);
         conflictDisabled=false;
+        detectedModsDir=null;
         System.clearProperty(LOADED_PROPERTY);
         System.clearProperty(CONFLICT_PROPERTY);
         System.clearProperty(CODE_PROPERTY);
         System.clearProperty(DETAIL_PROPERTY);
+        System.clearProperty(DIAG_MOD_CONFLICTS_PROPERTY);
         System.clearProperty("io.combatturbo.inactiveReason");
+        TurboRuntime.resetDiagForTests();
     }
 
     static void reportGuardFailure(String options,Throwable failure){
@@ -112,7 +130,7 @@ public final class CombatTurboPremain {
         }catch(Throwable ignored){}
     }
 
-    private static String[] detectConflict(){
+    private static ConflictInfo detectConflict(){
         List<String> args;
         try{args=ManagementFactory.getRuntimeMXBean().getInputArguments();}
         catch(Throwable ignored){args=List.of();}
@@ -123,22 +141,22 @@ public final class CombatTurboPremain {
 
         AgentHit hit=findAgentHit(args,STARCORE_TOKENS,false,mine);
         if(hit==null)hit=findCommandHit(command,STARCORE_TOKENS);
-        if(hit!=null)return new String[]{"CONFLICT_STARCORE_DETECTED","token '"+hit.token()+"' detected via "+hit.source()};
+        if(hit!=null)return new ConflictInfo("CONFLICT_STARCORE_DETECTED","token '"+hit.token()+"' detected via "+hit.source(),hit.jarPath());
         hit=findAgentHit(args,SSOPTIMIZER_TOKENS,true,mine);
         if(hit==null)hit=findCommandHit(command,SSOPTIMIZER_TOKENS);
-        if(hit!=null)return new String[]{"CONFLICT_SSOPTIMIZER_DETECTED","token '"+hit.token()+"' detected via "+hit.source()};
+        if(hit!=null)return new ConflictInfo("CONFLICT_SSOPTIMIZER_DETECTED","token '"+hit.token()+"' detected via "+hit.source(),hit.jarPath());
 
         String[] propToken=findPropertyToken(STARCORE_TOKENS);
-        if(propToken!=null)return new String[]{"CONFLICT_STARCORE_DETECTED","token '"+propToken[0]+"' detected via system property "+propToken[1]};
+        if(propToken!=null)return new ConflictInfo("CONFLICT_STARCORE_DETECTED","token '"+propToken[0]+"' detected via system property "+propToken[1],null);
         propToken=findPropertyToken(SSOPTIMIZER_TOKENS);
-        if(propToken!=null)return new String[]{"CONFLICT_SSOPTIMIZER_DETECTED","token '"+propToken[0]+"' detected via system property "+propToken[1]};
+        if(propToken!=null)return new ConflictInfo("CONFLICT_SSOPTIMIZER_DETECTED","token '"+propToken[0]+"' detected via system property "+propToken[1],null);
 
         String agentMain=codeSourcePath(AgentMain.class);
         if(mine!=null&&agentMain!=null&&!mine.equalsIgnoreCase(agentMain)){
-            return new String[]{"CONFLICT_AGENTMAIN_SHADOWED","AgentMain CodeSource "+agentMain+" differs from Combat Turbo CodeSource "+mine};
+            return new ConflictInfo("CONFLICT_AGENTMAIN_SHADOWED","AgentMain CodeSource "+agentMain+" differs from Combat Turbo CodeSource "+mine,agentMain);
         }
         String foreign=externalCtSource(args,command,classpath,mine);
-        if(foreign!=null)return new String[]{"CONFLICT_EXTERNAL_CT_SOURCE","external Combat Turbo class source "+foreign};
+        if(foreign!=null)return new ConflictInfo("CONFLICT_EXTERNAL_CT_SOURCE","external Combat Turbo class source "+foreign,foreign);
         return null;
     }
 
@@ -229,12 +247,12 @@ public final class CombatTurboPremain {
             Manifest manifest=jar.getManifest();
             String[] strings=manifestStrings(manifest);
             for(String token:tokens){
-                for(String value:strings)if(value.contains(token))return new AgentHit(token,"agent jar manifest");
+                for(String value:strings)if(value.contains(token))return new AgentHit(token,"agent jar manifest",raw);
             }
             Enumeration<JarEntry> entries=jar.entries();
             while(entries.hasMoreElements()){
                 String name=lower(entries.nextElement().getName());
-                for(String token:tokens)if(name.contains(token))return new AgentHit(token,"agent jar entry");
+                for(String token:tokens)if(name.contains(token))return new AgentHit(token,"agent jar entry",raw);
             }
             return null;
         }catch(Throwable ignored){return null;}
@@ -247,10 +265,10 @@ public final class CombatTurboPremain {
             if(target.isEmpty())continue;
             if(isOwnJar(target,mine))continue;
             String base=lower(baseName(target));
-            for(String token:tokens)if(base.contains(token))return new AgentHit(token,"agent jar name");
+            for(String token:tokens)if(base.contains(token))return new AgentHit(token,"agent jar name",target);
             if(allowDirectorySegments){
                 for(String segment:pathSegments(target)){
-                    for(String token:tokens)if(segment.equalsIgnoreCase(token))return new AgentHit(token,"agent jar name");
+                    for(String token:tokens)if(segment.equalsIgnoreCase(token))return new AgentHit(token,"agent jar name",target);
                 }
             }
             AgentHit hit=inspectJar(target,tokens);
@@ -294,7 +312,7 @@ public final class CombatTurboPremain {
     private static AgentHit findCommandHit(String command,String[] tokens){
         String identity=lower(commandIdentityName(command));
         if(identity.isEmpty())return null;
-        for(String token:tokens)if(identity.contains(token))return new AgentHit(token,"sun.java.command");
+        for(String token:tokens)if(identity.contains(token))return new AgentHit(token,"sun.java.command",null);
         return null;
     }
 
@@ -477,17 +495,8 @@ public final class CombatTurboPremain {
             }
             addCluesFromIdentity(commandIdentityName(command),clues);
             String mods="not-located";
-            Path modsDir=null;
-            if(root!=null){
-                Path name=root.getFileName();
-                Path parent=root.getParent();
-                if(name!=null&&"mods".equalsIgnoreCase(name.toString()))modsDir=root;
-                else if(parent!=null&&parent.getFileName()!=null&&"mods".equalsIgnoreCase(parent.getFileName().toString()))modsDir=parent;
-            }
-            if(modsDir==null){
-                Path candidate=Path.of("").toAbsolutePath().resolve("mods");
-                if(Files.isDirectory(candidate))modsDir=candidate;
-            }
+            Path modsDir=locateModsDir(root);
+            if(modsDir!=null)detectedModsDir=modsDir;
             if(modsDir!=null){
                 try(Stream<Path> entries=Files.list(modsDir)){
                     TreeSet<String> names=new TreeSet<>();
@@ -508,5 +517,229 @@ public final class CombatTurboPremain {
                 +" | co-loaded agents="+agents+" mods="+mods+" clues="+clues;
             TurboRuntime.log(Level.INFO,message);
         }catch(Throwable ignored){}
+    }
+
+    static Path locateModsDir(Path root){
+        try{
+            Path modsDir=null;
+            if(root!=null){
+                Path name=root.getFileName();
+                Path parent=root.getParent();
+                if(name!=null&&"mods".equalsIgnoreCase(name.toString()))modsDir=root;
+                else if(parent!=null&&parent.getFileName()!=null&&"mods".equalsIgnoreCase(parent.getFileName().toString()))modsDir=parent;
+            }
+            if(modsDir==null){
+                Path candidate=Path.of("").toAbsolutePath().resolve("mods");
+                if(Files.isDirectory(candidate))modsDir=candidate;
+            }
+            return modsDir;
+        }catch(Throwable ignored){return null;}
+    }
+
+    /** Returns non-self -javaagent JAR targets in declaration order. */
+    static List<String> coLoadedAgentJars(){
+        List<String> out=new ArrayList<>();
+        List<String> args;
+        try{args=ManagementFactory.getRuntimeMXBean().getInputArguments();}
+        catch(Throwable ignored){return out;}
+        String mine=codeSourcePath(CombatTurboPremain.class);
+        if(mine==null)mine=codeSourcePath(AgentMain.class);
+        for(String arg:args){
+            if(arg==null||!arg.startsWith("-javaagent:"))continue;
+            String target=agentTarget(arg);
+            if(target.isEmpty()||isOwnJar(target,mine))continue;
+            out.add(target);
+        }
+        return out;
+    }
+
+    /** Resolves a live class-transform conflict to a mod display name or co-loaded agent JAR name. */
+    static String attributeLiveConflict(java.security.ProtectionDomain pd,Path modsDir){
+        Path effectiveMods=modsDir!=null?modsDir:detectedModsDir;
+        if(effectiveMods==null)effectiveMods=locateModsDir(agentRoot(CombatTurboPremain.class));
+        if(pd!=null){
+            try{
+                CodeSource cs=pd.getCodeSource();
+                if(cs!=null&&cs.getLocation()!=null){
+                    URI uri=cs.getLocation().toURI();
+                    String path=null;
+                    if("file".equalsIgnoreCase(uri.getScheme()))path=Path.of(uri).toAbsolutePath().normalize().toString();
+                    else{
+                        String text=uri.toString();
+                        if(text.startsWith("jar:file:")){
+                            int end=text.indexOf("!/");
+                            text=end>0?text.substring(4,end):text.substring(4);
+                            path=Path.of(URI.create(text)).toAbsolutePath().normalize().toString();
+                        }
+                    }
+                    if(path!=null&&!lower(path).contains("starsector-core")&&!lower(baseName(path)).startsWith("starfarer")){
+                        String mine=codeSourcePath(CombatTurboPremain.class);
+                        if(!isOwnJar(path,mine)){
+                            String resolved=resolveModNameForJar(path,effectiveMods);
+                            if(!resolved.isEmpty())return resolved;
+                        }
+                    }
+                }
+            }catch(Throwable ignored){}
+        }
+        List<String> agents=coLoadedAgentJars();
+        if(!agents.isEmpty()){
+            LinkedHashSet<String> names=new LinkedHashSet<>();
+            for(String jar:agents){
+                String resolved=resolveModNameForJar(jar,effectiveMods);
+                if(!resolved.isEmpty())names.add(resolved);
+            }
+            if(!names.isEmpty())return String.join(",",names);
+        }
+        return "unknown-transformer";
+    }
+
+    /** Maps a JAR path inside mods/&lt;dir&gt;/... to its mod_info.json display name (or JAR basename). */
+    static String resolveModNameForJar(String jarPath,Path modsDir){
+        if(jarPath==null||jarPath.isBlank())return "";
+        String fallback=baseName(jarPath);
+        try{
+            Path p=Path.of(jarPath).toAbsolutePath().normalize();
+            Path cur=p.getParent();
+            Path matchedModDir=null;
+            Path normMods=modsDir==null?null:modsDir.toAbsolutePath().normalize();
+            while(cur!=null){
+                Path parent=cur.getParent();
+                if(normMods!=null&&normMods.equals(parent)){matchedModDir=cur;break;}
+                if(parent!=null&&parent.getFileName()!=null&&"mods".equalsIgnoreCase(parent.getFileName().toString())){
+                    matchedModDir=cur;
+                    break;
+                }
+                cur=parent;
+            }
+            if(matchedModDir!=null){
+                Path info=matchedModDir.resolve("mod_info.json");
+                if(Files.isRegularFile(info)){
+                    String raw=Files.readString(info,StandardCharsets.UTF_8);
+                    String name=parseModInfoDisplayName(raw);
+                    if(name!=null&&!name.isBlank())return name.trim();
+                }
+                Path dirName=matchedModDir.getFileName();
+                if(dirName!=null&&!dirName.toString().isBlank())return dirName.toString();
+            }
+        }catch(Throwable ignored){}
+        return fallback;
+    }
+
+    /** Zero-dependency Starsector mod_info.json parser supporting //, #, /* *\/ comments and trailing commas. */
+    static String parseModInfoDisplayName(String json){
+        if(json==null||json.isEmpty())return null;
+        String cleaned=stripJsonComments(json);
+        String name=extractJsonStringField(cleaned,"name");
+        if(name!=null&&!name.isBlank())return name;
+        String id=extractJsonStringField(cleaned,"id");
+        return id!=null&&!id.isBlank()?id:null;
+    }
+
+    private static String stripJsonComments(String input){
+        String s=input.startsWith("\uFEFF")?input.substring(1):input;
+        StringBuilder out=new StringBuilder(s.length());
+        boolean inStr=false;
+        int n=s.length();
+        for(int i=0;i<n;i++){
+            char c=s.charAt(i);
+            if(inStr){
+                out.append(c);
+                if(c=='\\'&&i+1<n){out.append(s.charAt(++i));}
+                else if(c=='"'){inStr=false;}
+                continue;
+            }
+            if(c=='"'){inStr=true;out.append(c);continue;}
+            if(c=='/'&&i+1<n&&s.charAt(i+1)=='/'){
+                while(i<n&&s.charAt(i)!='\n')i++;
+                if(i<n)out.append('\n');
+                continue;
+            }
+            if(c=='#'){
+                while(i<n&&s.charAt(i)!='\n')i++;
+                if(i<n)out.append('\n');
+                continue;
+            }
+            if(c=='/'&&i+1<n&&s.charAt(i+1)=='*'){
+                i+=2;
+                while(i+1<n&&!(s.charAt(i)=='*'&&s.charAt(i+1)=='/'))i++;
+                i++;
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    private static String extractJsonStringField(String json,String fieldName){
+        int n=json.length();
+        boolean inStr=false;
+        int depth=0;
+        for(int i=0;i<n;i++){
+            char c=json.charAt(i);
+            if(c=='{'||c=='['){if(!inStr)depth++;continue;}
+            if(c=='}'||c==']'){if(!inStr)depth--;continue;}
+            if(c=='"'){
+                if(depth!=1){
+                    int end=skipJsonString(json,i);
+                    if(end<0)return null;
+                    i=end;
+                    continue;
+                }
+                int keyEnd=skipJsonString(json,i);
+                if(keyEnd<0)return null;
+                String key=unescapeJsonString(json.substring(i+1,keyEnd));
+                int p=keyEnd+1;
+                while(p<n&&Character.isWhitespace(json.charAt(p)))p++;
+                if(p<n&&json.charAt(p)==':'){
+                    p++;
+                    while(p<n&&Character.isWhitespace(json.charAt(p)))p++;
+                    if(fieldName.equals(key)&&p<n&&json.charAt(p)=='"'){
+                        int valEnd=skipJsonString(json,p);
+                        if(valEnd<0)return null;
+                        return unescapeJsonString(json.substring(p+1,valEnd));
+                    }
+                    i=p-1;
+                }else{
+                    i=keyEnd;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int skipJsonString(String s,int quoteStart){
+        int n=s.length();
+        for(int i=quoteStart+1;i<n;i++){
+            char c=s.charAt(i);
+            if(c=='\\'&&i+1<n){i++;continue;}
+            if(c=='"')return i;
+        }
+        return -1;
+    }
+
+    private static String unescapeJsonString(String s){
+        StringBuilder out=new StringBuilder(s.length());
+        int n=s.length();
+        for(int i=0;i<n;i++){
+            char c=s.charAt(i);
+            if(c=='\\'&&i+1<n){
+                char next=s.charAt(++i);
+                switch(next){
+                    case '"','\\','/' -> out.append(next);
+                    case 'n' -> out.append(' ');
+                    case 'r' -> out.append(' ');
+                    case 't' -> out.append(' ');
+                    case 'u' -> {
+                        if(i+4<n){
+                            try{out.append((char)Integer.parseInt(s.substring(i+1,i+5),16));i+=4;}
+                            catch(NumberFormatException ignored){out.append(next);}
+                        }
+                    }
+                    default -> out.append(next);
+                }
+            }else out.append(c);
+        }
+        return out.toString();
     }
 }

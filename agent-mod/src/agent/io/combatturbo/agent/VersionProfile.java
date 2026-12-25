@@ -22,6 +22,6 @@ public enum VersionProfile {
     public interface Scope extends AutoCloseable {void close();}
     public Scope enter(){var prev=ACTIVE.get();ACTIVE.set(this);return ()->{if(prev==null)ACTIVE.remove();else ACTIVE.set(prev);};}
     static boolean sensitive(String id){return id.startsWith("wave4-ai-")||id.startsWith("fighter-ai-")||switch(id){
-        case "ai-incoming-threat-nocopy","ai-threat-eval-fastloop","attack-ai-fastpath","fow-reveal-zero-alloc","fow-engine-cache","entities-a-no-boxing","task-manager-readonly-view","tesselator-bounds-cache","damage-color-cache","campaign-memory-empty-guard","campaign-pattern-cache","render-sprite-batch","render-engine-flame-batch","mod-profiler","campaign-reach-economy-cache","campaign-fleet-broadphase" -> true;
+        case "ai-fleet-strength-sets","ai-incoming-threat-nocopy","ai-threat-eval-fastloop","attack-ai-fastpath","fow-reveal-zero-alloc","fow-engine-cache","entities-a-no-boxing","task-manager-readonly-view","tesselator-bounds-cache","damage-color-cache","campaign-memory-empty-guard","mod-profiler","ai-listener-manager-fastbits" -> true;
         default -> false;};}
 }

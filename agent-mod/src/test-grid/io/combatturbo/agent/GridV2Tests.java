@@ -6,6 +6,9 @@ import java.util.concurrent.*;
 public final class GridV2Tests {
     record Key(int id) { public int hashCode(){return id%3;} }
     static Object field(Object o,String name)throws Exception{
+        if(o instanceof FastGridState && name.equals("ownerScratch")){
+            var f=FastGridState.class.getDeclaredField("QUERY");f.setAccessible(true);return ((ThreadLocal<?>)f.get(null)).get();
+        }
         if(o instanceof FastGridState && Set.of("stamp","keys","hash","scratchOut","touched","epoch").contains(name))
             o=field(o,"ownerScratch");
         var f=o.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(o);
@@ -25,6 +28,7 @@ public final class GridV2Tests {
         }
     }
     static void run()throws Exception{
+        FastGridState.releaseThreadCaches(); // measure an actually cold producer
         var cold=new FastGridState(80,60);
         var empty=cold.query(-1,99,-1,99);cold.removeCell(0,0,null);cold.addCell(-1,0,null);
         check(cold.query(0,1,0,1)==empty,"empty singleton");
@@ -37,6 +41,7 @@ public final class GridV2Tests {
         var worker=Executors.newSingleThreadExecutor();
         try{
             for(int n:new int[]{0,1,2,3,4,5,16,100}){
+                FastGridState.releaseThreadCaches(); // each cold probe starts with a new producer cache
                 var g=new FastGridState(12,4);var cells=new TreeMap<Integer,List<Object>>();
                 for(int i=n-1;i>=0;i--){
                     int x=(i%3)*4,y=i%4;Object o=i==0?null:new Key(i);
@@ -57,6 +62,7 @@ public final class GridV2Tests {
                 if(n<=4)for(String f:List.of("keys","hash","scratchOut","stamp","touched"))
                     check(field(g,f)==null,"early owner allocation");
             }
+            FastGridState.releaseThreadCaches();
             var g=new FastGridState(2,1);
             class NeverHash {
                 boolean armed;int nested;

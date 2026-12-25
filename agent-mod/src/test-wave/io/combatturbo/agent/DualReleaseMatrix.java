@@ -5,11 +5,26 @@ import java.net.*;
 /** Independent Task 22 owner inventory; verify actual combined release defaults, not individual forced toggles. */
 public final class DualReleaseMatrix {
   static final String TARGETS="""
+ai-escort-single-read com/fs/starfarer/combat/ai/OO0O com/fs/starfarer/combat/ai/N
+ai-escort-single-read-sequence com/fs/starfarer/combat/ai/movement/maneuvers/oooO com/fs/starfarer/combat/ai/movement/maneuvers/oooO
+ai-threat-memo com/fs/starfarer/combat/ai/D com/fs/starfarer/combat/ai/D
+ai-fast-flag-slots com/fs/starfarer/api/combat/ShipwideAIFlags com/fs/starfarer/api/combat/ShipwideAIFlags
+ai-fast-dynamic-stats com/fs/starfarer/util/DynamicStats com/fs/starfarer/util/DynamicStats
+ai-fast-dynamic-dp com/fs/starfarer/campaign/fleet/FleetMember com/fs/starfarer/campaign/fleet/FleetMember
+ai-fast-weapon-tag com/fs/starfarer/loading/specs/BaseWeaponSpec com/fs/starfarer/loading/specs/BaseWeaponSpec
+ai-listener-manager-fastbits com/fs/starfarer/combat/O com/fs/starfarer/combat/while
+ai-ship-shuttlepod-cache com/fs/starfarer/combat/entities/Ship com/fs/starfarer/combat/entities/Ship
+ai-ship-shuttlepod-cache com/fs/starfarer/loading/specs/HullVariantSpec com/fs/starfarer/loading/specs/HullVariantSpec
+ai-ship-shuttlepod-cache com/fs/starfarer/loading/specs/g com/fs/starfarer/loading/specs/O00o
+ai-ship-weapon-summary com/fs/starfarer/combat/ai/D com/fs/starfarer/combat/ai/D
+geom-scalar-fastpath com/fs/util/oOOO com/fs/util/oOOO
+geom-scalar-fastpath com/fs/starfarer/combat/ai/OO0O com/fs/starfarer/combat/ai/N
 collision-grid com/fs/starfarer/combat/E/G com/fs/starfarer/combat/E/G
 listener-range-fastpath com/fs/starfarer/api/combat/listeners/CombatListenerUtil com/fs/starfarer/api/combat/listeners/CombatListenerUtil
 ship-advance-empty-modules-guard com/fs/starfarer/combat/entities/Ship com/fs/starfarer/combat/entities/Ship
 ship-advance-commands-fastpath com/fs/starfarer/combat/entities/Ship com/fs/starfarer/combat/entities/Ship
 ai-incoming-threat-nocopy com/fs/starfarer/combat/ai/ooOO com/fs/starfarer/combat/ai/Object
+ai-fleet-strength-sets com/fs/starfarer/combat/ai/D com/fs/starfarer/combat/ai/D
 ai-threat-eval-fastloop com/fs/starfarer/combat/ai/D com/fs/starfarer/combat/ai/D
 fleet-manager-deployed-index com/fs/starfarer/combat/CombatFleetManager com/fs/starfarer/combat/CombatFleetManager
 attack-ai-fastpath com/fs/starfarer/combat/ai/attack/AttackAIModule com/fs/starfarer/combat/ai/attack/AttackAIModule
@@ -87,10 +102,16 @@ com/fs/starfarer/combat/ai/system/oOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO
     gateEvidence(loader,v);
     var expected=new TreeMap<String,Set<String>>();var ids=new TreeSet<String>();
     for(String line:TARGETS.split("\\R")){String[] f=line.split(" ");ids.add(f[0]);expected.computeIfAbsent(f[v.isRc10()?2:1],k->new TreeSet<>()).add(f[0]);}
-    need(ids.size()==35,"oracle ids "+ids.size());
+    need(ids.size()==47,"oracle ids "+ids.size());
     var config=Config.load(Path.of(args[0]));var all=AgentMain.patches(true);var on=new TreeSet<String>();
     for(var p:all)if(config.enabled(p))on.add(p.id());
     need(on.equals(ids),"release defaults mismatch "+on);
+    var weaponSummary=all.stream().filter(p->p.id().equals("ai-ship-weapon-summary")).findFirst()
+        .orElseThrow(()->new AssertionError("ai-ship-weapon-summary not registered"));
+    need(weaponSummary.defaultEnabled()==true&&config.enabled(weaponSummary),"ai-ship-weapon-summary must be default-on");
+    var geomFastpath=all.stream().filter(p->p.id().equals("geom-scalar-fastpath")).findFirst()
+        .orElseThrow(()->new AssertionError("geom-scalar-fastpath not registered"));
+    need(geomFastpath.defaultEnabled()==true&&config.enabled(geomFastpath),"geom-scalar-fastpath must be default-on");
     TurboRuntime.configure(null,"OFF",false);var engine=new PatchEngine(config,all);int checks=0,fail=0;
     for(var ent:expected.entrySet()){
       String name=ent.getKey();try(var in=loader.getResourceAsStream(name+".class")){

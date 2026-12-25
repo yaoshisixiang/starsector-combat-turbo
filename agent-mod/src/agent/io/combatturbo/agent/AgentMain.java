@@ -20,6 +20,7 @@ public final class AgentMain {
     static void runPremain(String options,Instrumentation inst){
         try {
             Path root=Paths.get(AgentMain.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParent().getParent();
+            CombatTurboPremain.setRoot(root);
             // Explicit paths are absolute or relative to the launcher JVM's working directory.
             // Only omitted/blank options fall back to the config beside the installed agent.
             boolean explicit=options!=null&&!options.isBlank();
@@ -35,7 +36,7 @@ public final class AgentMain {
             TurboRuntime.logAlways("CflhNameVerifierProbe: strict="+strictCflh+" java="+Runtime.version().feature()
                 +" vendor="+System.getProperty("java.vendor","unknown"));
             if(strictCflh){
-                TurboRuntime.log(java.util.logging.Level.WARNING,"JVM enforces strict ClassFileLoadHook name verification (Java "+Runtime.version().feature()+"): Combat Turbo will reject its own edits that introduce or retain dotted member names in transformed classes (skip/fall back under strict CFLH to prevent ClassFormatError). This does not control external transformers or game classes. Use Java 17 / 21 / 23 / 24 for all 35 patches.");
+                TurboRuntime.log(java.util.logging.Level.WARNING,"JVM enforces strict ClassFileLoadHook name verification (Java "+Runtime.version().feature()+"): Combat Turbo will reject its own edits that introduce or retain dotted member names in transformed classes (skip/fall back under strict CFLH to prevent ClassFormatError). This does not control external transformers or game classes. Use Java 17 / 21 / 23 / 24 for all 36 patches.");
             }
             var engine=new PatchEngine(c,patches(workersRequested),strictCflh);
             System.setProperty("io.combatturbo.enabled",Boolean.toString(c.bool("enabled",true)));
@@ -58,11 +59,13 @@ public final class AgentMain {
         }
     }
     static List<CombatPatch> patches(boolean workerSafe){
-        var patches=new ArrayList<CombatPatch>(List.of(new DemoTimingPatch(),new CollisionGridPatch(),new ListenerRangeFastpathPatch(),new ShipAdvanceEmptyModulesGuardPatch(),new ShipAdvanceCommandsFastpathPatch(),new AiIncomingThreatNoCopyPatch(),new AiThreatEvalFastloopPatch(),new FleetManagerDeployedIndexPatch(workerSafe),new AttackAIFastpathPatch(),new ObjectRepositoryGetListCachePatch(workerSafe),new FogOfWarRevealPatch(),new CombatEngineFogCachePatch(),new DamageColorCachePatch(),new EntitiesANoBoxingPatch(),new TaskManagerReadonlyViewPatch(),new FighterAiTargetWingFastpathPatch(),new FighterAiReturningRaceGuardPatch(),new ThreatShipSnapshotPatch(),new FighterMissileSquadCachePatch()));
+        var patches=new ArrayList<CombatPatch>(List.of(new DemoTimingPatch(),new CollisionGridPatch(),new ListenerRangeFastpathPatch(),new ShipAdvanceEmptyModulesGuardPatch(),new ShipAdvanceCommandsFastpathPatch(),new AiIncomingThreatNoCopyPatch(),new AiThreatEvalFastloopPatch(),new FleetManagerDeployedIndexPatch(workerSafe),new AttackAIFastpathPatch(),new ObjectRepositoryGetListCachePatch(workerSafe),new FogOfWarRevealPatch(),new CombatEngineFogCachePatch(),new DamageColorCachePatch(),new EntitiesANoBoxingPatch(),new TaskManagerReadonlyViewPatch(),new FighterAiTargetWingFastpathPatch(),new FighterAiReturningRaceGuardPatch(),new ThreatShipSnapshotPatch(),new AiFleetStrengthSetPatch(),new FighterMissileSquadCachePatch()));
         patches.addAll(Wave3Tess.patches());
         patches.addAll(io.combatturbo.agent.ai.Wave4Ai.patches());
         patches.addAll(io.combatturbo.agent.campaign.Wave4Campaign.patches());
-        patches.addAll(io.combatturbo.agent.render.Wave5Render.patches());
+    patches.addAll(io.combatturbo.agent.render.Breakout4Render.patches());
+        patches.add(new GeomScalarFastpathPatch());
+        if(io.combatturbo.agent.probe.NextGenProbePatch.isEnabled())patches.add(new io.combatturbo.agent.probe.NextGenProbePatch());
         return List.copyOf(patches);
     }
 }

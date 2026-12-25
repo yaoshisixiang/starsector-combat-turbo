@@ -1,0 +1,98 @@
+[b][size=5][color=#2b8a3e]多核无损性能优化 v1.0.0 正式版[/color][/size][/b]
+[b]47 项默认无损优化 · 6 核战斗 AI · 内存垃圾暴降 91% · 内置舰船多核图鉴与安全禁刷 · 一键硬件调优 tune.bat · 支持 0.98a-RC8 与 0.98.5a-RC10 双版本[/b]
+
+[b]原帖地址：[/b]https://www.fossic.org/thread-22374-1-1.html
+[b]GitHub 仓库（源码、发布包与问题反馈）：[/b]https://github.com/yaoshisixiang/starsector-combat-turbo
+
+[quote][b]一句话说明：[/b]这是给《远行星号》做的底层提速工具类 Mod（Java 17 / 21 / 24）。它把原版战斗 AI 与战机 AI 分摊到最多 6 个 CPU 核心并行计算，同时消除原版战斗和大地图里大量临时对象分配。36 个热门大型 Mod 极限 880+ 舰团战实测：每帧内存垃圾暴降 [b]90.7%～91.2%[/b]，单装本 Mod 提速 [b]+36.0%[/b]，搭配 FastRendering 双开直接提速 [b]+95.4%（近 2.0×）[/b]；日常 300–400 舰大型会战 6 倍速无上限实测可达 [b]28.77 帧[/b]（中等 233 舰 6 倍速达 [b]44.85 帧[/b]）。[b]它不改玩法数值、不降低 AI 思考频率、不修改任何第三方 Mod 文件，也不往存档里写任何数据。[/b][/quote]
+
+[quote][b]v1.0.0 正式版重磅更新（2026-12-25）：[/b]
+[list]
+[*][b]默认开启 47 项无损优化[/b]（较 v0.9.5 的 35 项新增 Wave 5 单线程 AI 与标量几何快径等 12 项，经 0.98a-RC8 / 0.98.5a-RC10 双版 × Java 17/21/24 全面实测验证）。
+[*][b]新增一键深度硬件调优脚本 [i]tune.bat[/i][/b]：按物理内存自动分档堆大小（4G–10G + -Xss4m，上限 10G 保住指针压缩避免 ≥32G 倒退）、按游戏实际 JRE 匹配低停顿 GC（Java 21+ 分代 ZGC / Java 17 Shenandoah）、落盘前自动 5 秒实机防崩预检、自动绑定高性能独显，支持 [i]uninstall.bat[/i] 字节级一键还原。
+[*][b]升级大地图 [i]Ctrl + Shift + F7[/i] 面板（零前置，无需 LunaLib）[/b]：新增[b]「舰船多核图鉴与隔离」[/b]标签页，按真实运行机制（无黑名单）展示 40px 舰船缩略图（80 条/页分页）与 🟢 多核并行 / 🟡 单核加速 / 🔴 异常船 分类，支持[b] 100% 零改文件的可逆内存禁刷[/b]（🔴 异常船一键禁刷、🟡 单核船二次确认解锁，原版/玩家舰队/空间站/剧情 Boss 船硬保护）；无冲突时 100% 静默不弹窗。
+[*][b]全新 36-Mod 实机 2×2 正交对照 + 340.9 舰日常 6 倍速实测 + 11 项优化 Mod 实机兼容验证[/b]。
+[/list]
+[/quote]
+
+[b][size=4]一、v1.0.0 实机基准测试（36 个热门大型 Mod，Corretto 21 + 8G 分代 ZGC，6 倍速）[/size][/b]
+
+[b]1. 极限 880+ 舰同场 2×2 正交对照（同种子正反 2 轮镜像均值）[/b]
+[table=98%]
+[tr][td][b]测试组合[/b][/td][td][b]平均 FPS[/b][/td][td][b]相对纯 36-Mod[/b][/td][td][b]1% Low FPS[/b][/td][td][b]P99 帧时[/b][/td][td][b]CPU 逻辑[/b][/td][td][b]渲染耗时[/b][/td][td][b]每帧内存分配[/b][/td][/tr]
+[tr][td]纯 36-Mod 基线[/td][td]6.18[/td][td]基准[/td][td]4.22[/td][td]221.42 ms[/td][td]95.57 ms[/td][td]55.11 ms[/td][td]81.78 MiB[/td][/tr]
+[tr][td]36-Mod + [b]仅本 Mod (CT)[/b][/td][td][color=#2b8a3e][b]8.41[/b][/color][/td][td][color=#2b8a3e][b]+36.0%[/b][/color][/td][td][color=#2b8a3e][b]6.09 (+44.3%)[/b][/color][/td][td]154.29 ms[/td][td][color=#2b8a3e][b]59.10 ms (-38.2%)[/b][/color][/td][td]49.19 ms (-10.7%)[/td][td][color=#2b8a3e][b]7.62 MiB (-90.7%)[/b][/color][/td][/tr]
+[tr][td]36-Mod + 仅 FastRendering[/td][td]8.75[/td][td]+41.5%[/td][td]5.44 (+28.9%)[/td][td]172.74 ms[/td][td]92.29 ms (-3.4%)[/td][td][b]17.94 ms (-67.4%)[/b][/td][td]83.93 MiB (+2.6%)[/td][/tr]
+[tr][td]36-Mod + [b]CT + FR 双开（推荐）[/b][/td][td][color=#2b8a3e][b]12.08[/b][/color][/td][td][color=#2b8a3e][b]+95.4% (~2.0×)[/b][/color][/td][td][color=#2b8a3e][b]7.71 (+82.7%)[/b][/color][/td][td][color=#2b8a3e][b]124.25 ms (-43.9%)[/b][/color][/td][td][color=#2b8a3e][b]60.33 ms (-36.9%)[/b][/color][/td][td][color=#2b8a3e][b]18.11 ms (-67.1%)[/b][/color][/td][td][color=#2b8a3e][b]7.19 MiB (-91.2%)[/b][/color][/td][/tr]
+[/table]
+[size=2]* 注：测试涵盖 Nexerelin、Tahlan、HMI、IndEvo、Imperium、Diable、FSF、SGB、人之领相位研究所、星际领主、Ship Mastery、UNGP、GraphicsLib、BoxUtil、Particle Engine 等 36 个大型 Mod。本 Mod 主攻 CPU 逻辑与内存分配，FastRendering 主攻 GPU 渲染，两者正交叠加接近翻倍！[/size]
+
+[b]2. 日常常规规模团战实测（36-Mod + CT v1.0.0 + FR，6 倍速，彻底关闭帧率上限 vsync=false / fps=10000）[/b]
+[table=98%]
+[tr][td][b]战场规模[/b][/td][td][b]平均同场舰船（含战机）[/b][/td][td][b]平均 FPS[/b][/td][td][b]1% Low FPS[/b][/td][td][b]中位 / P99 帧时[/b][/td][td][b]CPU 逻辑 / 渲染[/b][/td][td][b]每帧分配 / GC 总停顿[/b][/td][/tr]
+[tr][td][b]日常大型会战（300–400 舰）[/b][/td][td][b]340.9 舰[/b]（全程 306–384，164.3 战机，746.3 弹丸）[/td][td][color=#2b8a3e][b]28.77[/b][/color][/td][td][color=#2b8a3e][b]15.06[/b][/color][/td][td]34.83 / 60.04 ms[/td][td]21.32 / 11.22 ms[/td][td][b]3.69 MiB[/b] / 0.68 ms[/td][/tr]
+[tr][td]中等规模团战（~233 舰）[/td][td]232.8 舰（全程 210–277，100.9 战机）[/td][td][color=#2b8a3e][b]44.85[/b][/color][/td][td][color=#2b8a3e][b]29.75[/b][/color][/td][td]21.98 / 28.71 ms[/td][td]13.28 / 7.24 ms[/td][td]2.38 MiB / 0.63 ms[/td][/tr]
+[/table]
+[size=2]* 注：340.9 舰 6 倍速全程 86.6% 帧 ≥ 24 FPS、0 报错；232.8 舰峰值 61.92 FPS 验证已无帧率上限。6 倍速每实机秒推进 6 倍模拟逻辑，日常 1×/2× 游玩倍率下更加流畅。另 Temurin Java 24 单人 6 倍速压测实测 48.35 FPS（1% Low 29.20、0 报错）。[/size]
+
+[b]3. AI Tweaks 玩家专属提速提示[/b]
+[quote]装了 [b]AI Tweaks[/b] 的玩家，请在游戏内 LunaSettings 中打开 [b]aitweaks_use_vanilla_ai = true[/b]（保留自动瞄准/护盾等玩家辅助，释放本 Mod 6 核原版 AI 并行）：
+[list]
+[*]36-Mod + CT + FR：从 8.02 FPS 飙升至 [color=#2b8a3e][b]12.43 FPS（+55.0%）[/b][/color]，1% Low +50.1%，每帧分配 -86.4%！
+[*]单人压测：从 20.63 FPS 飙升至 [color=#2b8a3e][b]33.34 FPS（+61.6%）[/b][/color]，1% Low +104.3%！
+[/list]
+[/quote]
+
+[b][size=4]二、下载、一键安装、一键调优与安全移除[/size][/b]
+
+[b]1. 下载对应游戏版本的发布包（校验码见下方）：[/b]
+[table=98%]
+[tr][td][b]下载文件[/b][/td][td][b]适用版本[/b][/td][td][b]大小[/b][/td][td][b]SHA-256[/b][/td][/tr]
+[tr][td]starsector-combat-turbo-1.0.0-0.98a.zip[/td][td]0.98a-RC8[/td][td]1,303,313 B[/td][td][size=2]265340C56EB7848247F0ADB354BA4B9F30E81FEBDF3735086AE23E2EDA81B2CF[/size][/td][/tr]
+[tr][td]starsector-combat-turbo-1.0.0-0.98.5a.zip[/td][td]0.98.5a-RC10[/td][td]1,303,316 B[/td][td][size=2]D8E830066203CED230AA43A1C8D572FA407411306F3D087579A9DC56764BC332[/size][/td][/tr]
+[/table]
+
+[b]2. 安装与一键调优（Windows）：[/b]
+[list=1]
+[*]下载对应版本压缩包，解压到 [i]游戏目录\mods\starsector-combat-turbo[/i]（保持英文文件夹名，不要多套一层）。
+[*]打开文件夹，[b]双击 [i]install.bat[/i][/b]（自动备份原启动文件并写入 [i]-javaagent[/i]，已自动适配 FastRendering 1.0.10 的 [i]fr.vmparams[/i]）。
+[*]（推荐可选）[b]双击 [i]tune.bat[/i][/b] 一键按本机内存和 JRE 版本自动配置最佳堆大小（4G–10G）与低停顿 GC（分代 ZGC / Shenandoah），并自动完成 5 秒防崩预检与独显绑定。
+[*]在启动器勾选[b]「多核无损性能优化」[/b]即可直接读老存档游玩！大地图按 [b]Ctrl + Shift + F7[/b] 打开控制面板与舰船多核图鉴。
+[/list]
+
+[b]3. 安全卸载（老存档 100% 安全）：[/b]
+[list=1]
+[*]先退出游戏，[b]双击 [i]uninstall.bat[/i][/b]（一键字节级还原安装和 [i]tune.bat[/i] 的全部参数改动）。
+[*]再到启动器取消勾选并删除文件夹即可，老存档不受任何影响。
+[/list]
+
+[b][size=4]三、11 项优化 Mod 实机兼容表、常见问题与更新日志（折叠）[/size][/b]
+
+[spoiler=第三方优化 Mod 实机兼容结论（11 项实测，点击展开）]
+[list]
+[*][b][color=#2b8a3e]强强联合（强烈推荐双开）[/color]：[/b] [b]FastRendering[/b]（GPU 渲染 + CPU 逻辑正交叠加，接近 2.0× 提升；[i]install.bat[/i] 自动兼容 [i]fr.vmparams[/i]，[i]tesselator-bounds-cache[/i] 自动安全让位）。
+[*][b][color=#2b8a3e]实机完全兼容（6 核满血、零报错）[/color]：[/b] [b]HyperNova[/b]、[b]FR Resource Cache[/b]、[b]StarFG 1.2.2[/b]、[b]SpeedUp[/b]、[b]Clean_Sector[/b]、[b]paraFrame[/b]、[b]VramOptimizer[/b]、[b]PatchLib[/b]、[b]GraphicsLib[/b]、[b]BoxUtil[/b]、[b]Particle Engine[/b]、[b]LunaLib[/b]、[b]LazyLib[/b]、[b]MagicLib[/b]。
+[*][b][color=#d97706]可共存但安全降级（零崩溃）[/color]：[/b] [b]MixinLib 1.2.0[/b]（重写 20 个核心类，本 Mod 自动安全让位并退回单核通道，建议按需取舍）。
+[*][b][color=#dc2626]底层互斥（启动期硬拦截保护、零崩溃）[/color]：[/b] [b]StarCore / GalaxyKernel[/b]、[b]SSOptimizer[/b]、[b]StarsectorParallel[/b]（修改相同底层调度逻辑，请勿与本 Mod 同时加载）。
+[/list]
+[/spoiler]
+
+[spoiler=Ctrl + Shift + F7 舰船多核图鉴、tune.bat 与排错说明（点击展开）]
+[list]
+[*][b]舰船多核图鉴与双层安全禁刷：[/b]在大地图按 [b]Ctrl + Shift + F7[/b] 打开（无需 LunaLib）。第二标签页自动扫描全 Mod 舰船并显示缩略图与 🟢/🟡/🔴 分类；🔴 异常船可直接点击 [b][内存禁刷][/b]，🟡 单核船需先点击高级解锁并完成红色风险二次确认。所有禁刷均只在内存与 [i]saves/common/combat_turbo_user.properties[/i] 生效，[b]绝不修改任何第三方 Mod 磁盘文件[/b]，且对原版船、玩家舰队、空间站、剧情/Boss 船实施硬保护。
+[*][b]tune.bat 为什么要把堆上限控制在 10G？[/b]JVM 堆内存 ≥32G 会丢失压缩普通对象指针（Compressed OOPs），反而导致内存占用翻倍、CPU 缓存命中下降；[i]tune.bat[/i] 按本机内存智能分档 4G–10G 并启用低停顿分代 ZGC（Java 21+）或 Shenandoah（Java 17），且落盘前做 5 秒实机防崩预检。
+[*][b]Java 版本建议：[/b]推荐 [b]Java 17 / 21 / 24[/b] 启用全部 47 项默认优化（Java 25/26 下自动安全跳过不兼容类不崩溃，但会少部分补丁）。
+[*][b]忘了运行 uninstall.bat 就删了文件夹怎么办？[/b]用记事本打开 [i]vmparams[/i] 与 [i]starsector-core\starsector.bat[/i] 删除含 [i]combat-turbo-agent.jar[/i] 的片段，或用同目录 [i].bak-combatturbo-*[/i] 备份覆盖还原即可。
+[*][b]回帖排错请附上：[/b]游戏版本号 + [i]mods/starsector-combat-turbo/logs/combat-turbo.log[/i] + [i]starsector-core/starsector.log[/i]。
+[/list]
+[/spoiler]
+
+[spoiler=各版本更新记录（v1.0.0 ～ v0.6.0，点击展开）]
+[list]
+[*][b]v1.0.0（2026-12-25，正式版）：[/b]默认开启 47 项无损优化；新增无黑名单启动自检与零冲突静默弹窗；升级 [i]Ctrl+Shift+F7[/i] 舰船多核图鉴（40px 缩略图 80 条/页）与零改文件双层安全内存禁刷；随包附带一键硬件深度调优脚本 [i]tune.bat[/i]；完成 36-Mod 880+ 舰 2×2 正交对照（CT+FR +95.4%）、340.9 舰日常 6 倍速无上限（28.77 FPS）、AI Tweaks 6 核唤醒实测（+55.0% / +61.6%）及 11 项优化 Mod 实机兼容矩阵验证。
+[*][b]v0.9.7：[/b]默认晋升 Wave 5 单线程热路径与纯标量几何快径（44 → 47 项默认开启），36-Mod 与 Java 24 A/B 矩阵全胜。
+[*][b]v0.9.6：[/b]大幅降低大规模战斗对象分配与 GC 压力，完成配置迁移、边界缓存与网格异常收尾稳定性加固。
+[*][b]v0.9.5：[/b]默认开启 4 项原版战机 AI 优化，安装器适配 FastRendering 1.0.10 跨行参数，Java 25/26 安全跳过保护，Wave 5 渲染实验项退役。
+[*][b]v0.9.4 ～ v0.6.0：[/b]ASM 9.9.1 与 Java 26 防崩保护、一键安装/卸载向导与 [i]Ctrl+Shift+F7[/i] 面板、波次写前快照隔离、0.98a/0.98.5a 双版本支持、大地图零分配与 Wave 1–4 6 核多核战斗 AI 引擎底座。
+[/list]
+[/spoiler]

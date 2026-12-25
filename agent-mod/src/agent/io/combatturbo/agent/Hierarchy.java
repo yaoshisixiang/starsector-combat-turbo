@@ -8,8 +8,13 @@ final class Hierarchy {
     static record Info(String parent,List<String> interfaces,boolean itf){}
     private final Map<String,Info> cache=new HashMap<>();
     private final ClassLoader loader;
+    final boolean textureMerge;
+    boolean verifiedSerializablePair(String a,String b){
+        return textureMerge && ((a.equals("java/lang/String")&&b.equals("java/lang/Integer"))||(b.equals("java/lang/String")&&a.equals("java/lang/Integer")))
+          && assign("java/io/Serializable",a)&&assign("java/io/Serializable",b);
+    }
     Hierarchy(ClassLoader loader,ClassNode me){
-        this.loader=loader;cache.put(me.name,new Info(me.superName,me.interfaces,(me.access&Opcodes.ACC_INTERFACE)!=0));
+        this.loader=loader;textureMerge="org/dark/shaders/util/TextureData".equals(me.name);cache.put(me.name,new Info(me.superName,me.interfaces,(me.access&Opcodes.ACC_INTERFACE)!=0));
     }
     private Info info(String n){
         Info found=cache.get(n);if(found!=null)return found;
@@ -84,6 +89,7 @@ final class Hierarchy {
         }return false;
     }
     String common(String a,String b){
+        if(verifiedSerializablePair(a,b))return "java/io/Serializable";
         if(assign(a,b))return a;if(assign(b,a))return b;
         if(array(a)&&array(b)){
             String x=component(a),y=component(b);

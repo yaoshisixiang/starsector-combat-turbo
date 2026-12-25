@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.0.0
+
+- **正式版 v1.0.0 发布 — 自检诊断、舰船多核图鉴、双层安全内存禁刷与调优工具**：
+  - **无黑名单启动自检**：`TurboModPlugin.onApplicationLoad()` 基于纯官方 API（零反射、零 `ClassLoader` 调用，严格通过 `W060AUDIT`）扫描全部非战机舰船，按 `DualLaneGate` 规则区分 `🟢 多核并行` / `🟡 单核加速`（相位、空间站/模块、自定义系统/AI、共享数据 `MoteControlScript`）与 `🔴 异常船`（系统定义缺失或运行期异常 `io.combatturbo.diag.errorHulls`）。
+  - **一次性启动冲突弹窗**：仅在 Agent 未挂载、校验失败、`io.combatturbo.diag.modConflicts` 非空或存在 `🔴` 异常船时弹出，清晰区分【底层全局冲突（无法单船隔离）】与【单船级异常（已隔离回单核，可一键内存禁刷）】；零冲突零异常时 100% 静默。支持按指纹记录“已知晓不再自动弹出”。
+  - **`Ctrl+Shift+F7` 舰船多核图鉴与双层安全禁刷**：新增「舰船多核图鉴与隔离」分页标签，支持按 `全部 / 异常船 / 单核船 / 多核船 / 已禁刷` 筛选与 80 条/页分页（2000+ Mod 舰船流畅滚动），使用 `TooltipMakerAPI.beginImageWithText` 渲染舰船缩略图。
+    - Tier 1（默认）：`🔴` 异常船直接提供 `[内存禁刷]` / `[恢复生成]` 按钮。
+    - Tier 2（高级双确认解锁）：提供 `[高级选项：解锁未报错单核船只的禁刷开关]` → 行内红色风险确认后，可对非受保护的 `🟡` 单核船启用 `[内存禁刷]`。
+    - **100% 零修改第三方 Mod 文件**：仅保存在 `saves/common/combat_turbo_user.properties`，通过 `WeakHashMap<SectorAPI, ...>` 快照实现完全可逆的内存禁刷与恢复，并对原版船、玩家当前舰队拥有船、`STATION`、`UNBOARDABLE`、原始 `HIDE_IN_CODEX` 及 `story/unique/restricted/no_drop/boss` 标签实施硬保护。
+  - **新增 `tune.bat` 交互式调优工具**：配套 Track 1/2 提供的命令行调优入口与运行期异常单船隔离属性契约（`io.combatturbo.diag.modConflicts`、`io.combatturbo.diag.errorHulls`）。
+- **36-Mod 6× 极限团战 2×2 正交对照实测（Corretto 21.0.13 / 8G 分代 ZGC / 同种子 880+ 舰船，每组正反 2 轮镜像均值）**：
+  - 纯 36-Mod 基线：`6.18 FPS`（1% Low `4.22 FPS`，P99 `221.42 ms`，逻辑 `95.57 ms`，渲染 `55.11 ms`，每帧分配 `81.78 MiB`）
+  - 36-Mod + **仅 CT**：**`8.41 FPS`（+36.0%）**，1% Low **`6.09 FPS`（+44.3%）**，P99 `154.29 ms`（-30.3%），逻辑 **`59.10 ms`（-38.2%）**，每帧分配 **`7.62 MiB`（-90.7%）**，GC 耗时 **-50.4%**（未装 FR 时 `tesselator-bounds-cache` 自动激活再降 10.7% 渲染耗时）
+  - 36-Mod + **仅 FR**：`8.75 FPS`（+41.5%），1% Low `5.44 FPS`（+28.9%），逻辑 `92.29 ms`（-3.4%），渲染 `17.94 ms`（-67.4%），每帧分配 `83.93 MiB`
+  - 36-Mod + **CT + FR 双开**：**`12.08 FPS`（+95.4%，近 2.0×）**，1% Low **`7.71 FPS`（+82.7%）**，P99 **`124.25 ms`（-43.9%）**，逻辑 **`60.33 ms`（-36.9%）**，渲染 **`18.11 ms`（-67.1%）**，每帧分配 **`7.19 MiB`（-91.2%）**
+  - **日常常规规模团战实测（~300–400 舰同场、36-Mod + CT + FR、6 倍速、关闭帧率上限 `vsync=false / fps=10000`）**：平均 `340.9` 舰同场（全程 306–384 舰，164.3 战机、746.3 弹丸）实测 **`28.77 FPS`**（1% Low **`15.06 FPS`**，中位 `34.83 ms`，P99 `60.04 ms`，逻辑 `21.32 ms`，渲染 `11.22 ms`，每帧分配 **`3.69 MiB`**，GC 总停顿 `0.68 ms`，0 报错）；同环境 `232.8` 舰中等规模 6 倍速无上限达 **`44.85 FPS`**（1% Low `29.75 FPS`，P99 `28.71 ms`，峰值 `61.92 FPS`）。
+  - **AI Tweaks 6 核唤醒实测**：在 LunaSettings 开启 `aitweaks_use_vanilla_ai = true` 后，36-Mod + CT + FR 从 `8.02 FPS` 飙升至 **`12.43 FPS`（+55.0%）**（1% Low `+50.1%`，每帧分配 `-86.4%`）；单人压测从 `20.63 FPS` 升至 **`33.34 FPS`（+61.6%）**（1% Low `+104.3%`）。
+- **11 项优化/底层 Mod 实机机制兼容验证**：`FastRendering`、`HyperNova`、`FR Resource Cache`、`StarFG 1.2.2`、`SpeedUp`、`Clean_Sector`、`paraFrame`、`VramOptimizer`、`PatchLib`、`GraphicsLib / BoxUtil / ParticleEngine / LunaLib / LazyLib / MagicLib` 全部零报错兼容；`MixinLib 1.2.0` 零崩溃但因重写 20 个核心类触发安全降级；`StarCore / GalaxyKernel` 与 `SSOptimizer` 互斥并在启动期安全拦截（0 补丁、0 崩溃）。
+
+## 0.9.7
+
+- **单线程热路径与默认开关晋升（Wave 5，44 → 47 项默认开启）**：
+  - 默认开启 `geom-scalar-fastpath`（P0-2 纯标量几何快径，`oOOO` 点到线/线段相交 + `OO0O`/`N` Bounds 射线求交）：在 3 组交错 A/B 与 Java 24 矩阵中 6/6 全胜（36-Mod 6× +1.90% / +3.95%，Temurin 24 +4.88%、`SS_ERR=0`）。
+  - 默认开启 `perShipIsolation`（#1）、`ai-ship-weapon-summary`（#3A）、`ai-ship-shuttlepod-cache`（P1-3），并提供 `FastGridState` `TrackB_v2` 紧凑打包与 `ThreatMemo` `TrackC1`（`ExclusiveThreatMemo` + `threatMemoSkipLookup=true` 默认开启）。
+  - 保持所有 `render/` 代码与 `patch.render-*` 默认关闭，保持 `0.98a-RC8` / `0.98.5a-RC10` 双版本 `--release 17` 与 Java 17/21/24 兼容。
+
+## 0.9.6
+
+- RC8 / 0.98a 单机单场景（bench_extreme 6×，Corretto 21.0.13 / 8 GB GenZGC，P0b 候选构建对照 v0.9.5）：末尾 52 秒 JFR 全线程加权分配 13,379.43 → 6,888.70 MiB（−48.5%）；主线程分配率 117.94 → 70.63 MiB/s（−40.1%）。未实测 0.98.5a 战斗 FPS。
+- 关闭九项 P0b 审计问题：迁移旧战斗组配置；边界克隆失败时降级、缓存不再强持有源对象；区分原版监听器回退与 stock Ship 快径回归并修正 PASS 文案；加固网格只读阶段的所有者和异常收尾，限制查询缓存高水位并验证清理边界。
+- 实验渲染 v2 的 diag、engine、corridor、sprite 四项仍默认关闭。
+
 ## 0.9.5
 
 - **四项原版战机 AI 优化默认开启**（`-Dcombatturbo.patch.fighter-ai=false` 可一次关闭四项）：

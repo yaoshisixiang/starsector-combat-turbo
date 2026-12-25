@@ -185,9 +185,40 @@ final class BytecodeChecks {
     static final class HeaderVerifier extends SimpleVerifier {
         final Hierarchy h;
         HeaderVerifier(ClassNode n,Hierarchy h){super(Opcodes.ASM9,Type.getObjectType(n.name),n.superName==null?null:Type.getObjectType(n.superName),n.interfaces.stream().map(Type::getObjectType).toList(),(n.access&Opcodes.ACC_INTERFACE)!=0);this.h=h;}
+        // A ternary in GraphicsLib feeds Integer/String into indy(Serializable). Preserve this
+        // proven common interface rather than merging to Object and invoking a reflective fallback.
+        @Override public BasicValue merge(BasicValue a,BasicValue b){
+            Type x=a.getType(),y=b.getType();
+            if(h.textureMerge && x!=null && y!=null && x.getSort()==Type.OBJECT && y.getSort()==Type.OBJECT
+                && h.verifiedSerializablePair(x.getInternalName(),y.getInternalName()))
+                return newValue(Type.getObjectType("java/io/Serializable"));
+            return super.merge(a,b);
+        }
         @Override protected boolean isInterface(Type t){return h.isInterface(t.getInternalName());}
         @Override protected Type getSuperClass(Type t){String p=h.parent(t.getInternalName());return p==null?null:Type.getObjectType(p);}
         @Override protected boolean isAssignableFrom(Type t,Type s){return h.assign(t.getInternalName(),s.getInternalName());}
-        @Override protected Class<?> getClass(Type t){throw new IllegalArgumentException("refusing reflective verifier fallback: "+t);}
+        // Replicates SimpleVerifier's interface fallback ("Object.class.isAssignableFrom(v) == true"
+        // for every reference type) without going through reflection. BasicShipAI contains a frame
+        // where a merged Object-typed value flows into an interface-typed receiver; the raw class
+        // itself fails verify() if this fallback is delegated to getClass(). Only the dedicated
+        // reflective-fallback marker is caught: missing/corrupt class headers (from Hierarchy) and
+        // primitive receivers still propagate and fail closed. Both class headers must resolve.
+        @Override protected boolean isSubTypeOf(BasicValue value,BasicValue expected){
+            try{return super.isSubTypeOf(value,expected);}
+            catch(ReflectiveFallback fallback){
+                Type e=expected.getType(),v=value.getType();
+                if(e!=null&&e.getSort()==Type.OBJECT&&v!=null&&(v.getSort()==Type.OBJECT||v.getSort()==Type.ARRAY)
+                    &&h.isInterface(e.getInternalName())){
+                    Type ref=v.getSort()==Type.ARRAY?v.getElementType():v;
+                    if(ref.getSort()==Type.OBJECT)h.isInterface(ref.getInternalName());
+                    return true;
+                }
+                throw fallback;
+            }
+        }
+        @Override protected Class<?> getClass(Type t){throw new ReflectiveFallback("refusing reflective verifier fallback: "+t);}
+        private static final class ReflectiveFallback extends IllegalArgumentException{
+            ReflectiveFallback(String message){super(message);}
+        }
     }
 }

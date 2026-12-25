@@ -12,7 +12,8 @@ final class BehaviorCommitPatch implements CombatPatch, Opcodes {
     public String id(){return "wave4-ai-guard-behavior-commit";}
     public String description(){return "Wave 4 stock behavior cooldown decision and marker commit";}
     public boolean defaultEnabled(){return false;}
-    static String target(){return "com/fs/starfarer/combat/ai/"+(VersionProfile.current().isRc10()?"L":"N");}
+    static String target(){return target(VersionProfile.current());}
+    static String target(VersionProfile p){return "com/fs/starfarer/combat/ai/"+(p.isRc10()?"L":"N");}
     public boolean targetCandidateFilter(String n){return target().equals(n);}
     private static MethodNode method(ClassNode n){
         var m=n.methods.stream().filter(x->x.name.equals("o00000")&&x.desc.equals("()Ljava/util/List;")&&(x.access&ACC_STATIC)==0).toList();

@@ -101,7 +101,7 @@ public final class RuntimeFixtureTests {
         try{
             emit(work,VEC,OBJ,new Field("x","F"),new Field("y","F"));
             emit(work,SHIP,OBJ,ref("ai"),ref("loc"),ref("vel"),ref("listenerManager"),ref("station"),
-                ref("phaseCloak"),ref("groups"),ref("system"),ref("wing"),ref("stationSlot"),ref("childModules"),ref("stats"),
+                ref("phaseCloak"),ref("bounds"),ref("groups"),ref("system"),ref("wing"),ref("stationSlot"),ref("childModules"),ref("stats"),
                 new Field("isShipWithModules","Z"),new Field("isDrone","Z"),new Field("owner","I"),new Field("isHulk","Z"),new Field("isStation","Z"),new Field("phased","Z"));
             for(String a:List.of(BASIC,FIGHTER))emit(work,a,OBJ,ref("ship"),ref("systemAI"),ref("attackAI"),
                 ref("threatEvalAI"),ref("eval"),ref("personality"),ref("wing"),ref("shieldAI"));
@@ -137,13 +137,15 @@ public final class RuntimeFixtureTests {
             var exe=Path.of(System.getProperty("java.home"),"bin","java");
             var javaBinary=Files.isRegularFile(exe)?exe:exe.resolveSibling("java.exe");
             String cp=work+java.io.File.pathSeparator+System.getProperty("java.class.path");
+            for(boolean telemetry:new boolean[]{false,true}){
             var child=new ProcessBuilder(javaBinary.toString(),"-XX:+UnlockDiagnosticVMOptions","-XX:-BytecodeVerificationRemote",
-                "-Dcombatturbo.ai.telemetry=true","-Dcombatturbo.ai.workers=2","-cp",cp,
+                "-Dcombatturbo.ai.telemetry="+telemetry,"-Dcombatturbo.ai.workers=2","-cp",cp,
                 RuntimeFixtureTests.class.getName(),"--fixture-child",Boolean.toString(arena)).inheritIO().start();
             try{
                 check(child.waitFor(60,java.util.concurrent.TimeUnit.SECONDS),"runtime fixture subprocess timed out");
                 check(child.exitValue()==0,"runtime fixture subprocess exit "+child.exitValue());
             }finally{if(child.isAlive()){child.destroyForcibly();child.waitFor();}}
+            }
         } finally {
             try(var stream=Files.walk(work)){
                 for(Path p:stream.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
@@ -253,13 +255,21 @@ public final class RuntimeFixtureTests {
         check(flagshipFlags.permits(cruiser,controller),"ai-null flagship blocked Basic lane");
         owner=Thread.currentThread();
         ownerFlagWarms=0;
+        String savedIso=System.getProperty("combatturbo.wave4.perShipIsolation");
+        System.setProperty("combatturbo.wave4.perShipIsolation","false");
+        Wave4IsolationRuntime.refreshConfiguration();
+        try{
         for(int i=0;i<4;i++){
             calls.clear();engine.getClass().getMethod("fixtureLoop",float.class,List.class).invoke(engine,.25f,entities);
             check(calls.size()==entities.size()-1,"not every AI fixture advanced");
             check(calls.get(get(badCarrier,"ai"))==owner&&calls.get(get(badFighter,"ai"))==owner,"mod carrier/wing off owner");
         }
         check(ownerFlagWarms==4,"non-drone flagship flags not warmed on owner");
-        check(ParallelAiRuntime.basicWorkerHits()>0&&ParallelAiRuntime.fighterWorkerHits()>0,"no successful fixture calls on both worker types");
+        if(ParallelAiRuntime.MEASURE)check(ParallelAiRuntime.basicWorkerHits()>0&&ParallelAiRuntime.fighterWorkerHits()>0,"no successful fixture calls on both worker types");
+        else check(ParallelAiRuntime.basicWorkerHits()==0&&ParallelAiRuntime.fighterWorkerHits()==0,"disabled hit counters");
+        check(calls.entrySet().stream().anyMatch(en->en.getValue()!=owner&&DualLaneGate.exact(en.getKey(),BASIC))
+            &&calls.entrySet().stream().anyMatch(en->en.getValue()!=owner&&DualLaneGate.exact(en.getKey(),FIGHTER)),"no actual workers");
+        set(cruiser,"bounds",new Object());check(!DualLaneGate.actor(cruiser,controller,null,null),"uncloneable ship admitted");set(cruiser,"bounds",null);
         var foreign=new DualLaneGate.ForeignFlags();set(badCarrier,"isDrone",true);foreign.observe(badCarrier);
         check(!foreign.permits(cruiser,controller),"cross-drone reader admitted");
         // Cross-ship foreign WeaponRangeModifier on any ship must block Fast Lane for all actors (both BasicShipAI and FighterAI).
@@ -274,8 +284,80 @@ public final class RuntimeFixtureTests {
         set(modRangeRepo,"forFastContains",new HashSet<>(List.of(create("fixture.ModDamageTracker"))));
         var safeOnly=new DualLaneGate.ForeignFlags();safeOnly.observe(cruiser);safeOnly.observe(fighter);
         check(safeOnly.permits(cruiser,controller)&&safeOnly.permits(fighter,get(fighter,"ai")),"safe DamageListener blocked cross-ship permits");
+        endAndTelemetry(engine,entities,badCarrier,badFighter,flagship);
+        }finally{
+            if(savedIso==null)System.clearProperty("combatturbo.wave4.perShipIsolation");
+            else System.setProperty("combatturbo.wave4.perShipIsolation",savedIso);
+            Wave4IsolationRuntime.refreshConfiguration();
+        }
         System.out.println("PASS mixed fleet fixture: actual transformed "+VersionProfile.current()+" iterator + production begin/queue/finish, exact stock cruiser + fighter worker hits "
             +ParallelAiRuntime.basicWorkerHits()+"/"+ParallelAiRuntime.fighterWorkerHits()+", mod carrier + wing owner-only, listener gate verified");
+    }
+    private static java.lang.reflect.Field hidden(Class<?> c,String n)throws Exception{
+        var f=c.getDeclaredField(n);f.setAccessible(true);return f;
+    }
+    private static void endAndTelemetry(Object engine,ArrayList<Object> entities,Object mod,Object badFighter,Object noAi)throws Exception{
+        ThreadLocal<?> live=(ThreadLocal<?>)hidden(ParallelAiRuntime.class,"LIVE").get(null);
+        ThreadLocal<?> state=(ThreadLocal<?>)hidden(SharedStateRuntime.class,"STATE").get(null);
+        ThreadLocal<?> query=(ThreadLocal<?>)hidden(io.combatturbo.agent.FastGridState.class,"QUERY").get(null);
+        ThreadLocal<?> free=(ThreadLocal<?>)hidden(io.combatturbo.agent.FastGridState.class,"FREE").get(null);
+        check(live.get()!=null,"expected live fixture");
+        for(int pass=0;pass<3;pass++){
+            if(pass!=0){ // true depth-zero actions, including nested abort/finish
+                ParallelAiRuntime.begin(engine,new Object(),entities,null,null);
+                var l=live.get();var lanes=(Map<?,?>)hidden(l.getClass(),"lanes").get(l);
+                check(lanes.size()==entities.size()-3&&!lanes.containsKey(mod)&&!lanes.containsKey(badFighter)&&!lanes.containsKey(noAi),"mode-dependent admission");
+                ParallelAiRuntime.begin(engine,new Object(),entities,null,null);
+                ParallelAiRuntime.onCombatEnd();
+                check(live.get()==l&&hidden(l.getClass(),"depth").getInt(l)==2,"premature close");
+                ParallelAiRuntime.abort();check(live.get()==l&&hidden(l.getClass(),"depth").getInt(l)==1,"nested abort closed");
+                if(pass==1)ParallelAiRuntime.abort();else try{ParallelAiRuntime.finish();}catch(Throwable ex){throw new AssertionError(ex);}
+            }else{
+                Object l=live.get(),batch=hidden(l.getClass(),"batch").get(l);
+                Object pool=hidden(batch.getClass(),"pool").get(batch);
+                Thread[] workers=(Thread[])hidden(pool.getClass(),"team").get(pool);
+                Object st=state.get(),q=query.get(),fr=free.get();
+                ParallelAiRuntime.onCombatEnd();
+                check(Arrays.stream(workers).noneMatch(Thread::isAlive),"workers not joined");
+                check(state.get()!=st&&query.get()!=q&&free.get()!=fr,"owner caches retained");
+            }
+            check(live.get()==null&&!io.combatturbo.agent.FastGridState.readOnlyAiPhase(),"end/abort retained live or phase");
+        }
+        Object st=state.get(),q=query.get(),fr=free.get();ParallelAiRuntime.onCombatEnd();
+        check(state.get()!=st&&query.get()!=q&&free.get()!=fr,"no-live teardown retained caches");
+        var poolClass=new org.objectweb.asm.tree.ClassNode();
+        try(var stream=CombatWorkerPool.class.getResourceAsStream("CombatWorkerPool.class")){new ClassReader(stream).accept(poolClass,0);}
+        var w=poolClass.methods.stream().filter(m->m.name.equals("worker")).findFirst().orElseThrow();
+        for(String target:List.of("io/combatturbo/agent/FastGridState","io/combatturbo/agent/ai/SharedStateRuntime"))
+            check(Arrays.stream(w.instructions.toArray()).anyMatch(i->i instanceof org.objectweb.asm.tree.MethodInsnNode m&&m.owner.equals(target)&&m.name.equals("releaseThreadCaches")),"worker finally missing "+target);
+        if(ParallelAiRuntime.MEASURE){
+            Class<?> hits=Class.forName(ParallelAiRuntime.class.getName()+"$Hits");var summary=hits.getDeclaredMethod("summary");summary.setAccessible(true);
+            String snapshot=(String)summary.invoke(null);
+            // Four engine loops and two explicit prepare passes each encounter one mod-AI and one ai-null ship.
+            check(snapshot.matches(".*\\bmod_ai=6\\b.*")&&snapshot.matches(".*\\bno_ai=6\\b.*")&&snapshot.contains("fighter_actor=6")&&snapshot.contains("fixture.CustomAi"),"wrong reason counts: "+snapshot);
+            var list=new ArrayList<>(entities.subList(0,3));
+            ParallelAiRuntime.begin(engine,new Object(),list,null,null);ParallelAiRuntime.abort();
+            check(((String)summary.invoke(null)).contains("batch_below_min_fast=3"),"wrong batch fallback units");
+            var one=ship(SHIP,BASIC,73);set(one,"bounds",new Object());list.clear();list.add(one);
+            ParallelAiRuntime.begin(engine,new Object(),list,null,null);ParallelAiRuntime.abort();
+            check(((String)summary.invoke(null)).contains("basic_bounds=1"),"bounds reason lost");
+            ParallelAiRuntime.begin(engine,new Object(),entities,null,null);
+            check(ParallelAiRuntime.queue(entities.get(0),get(entities.get(1),"ai"),.25f),"queue fixture");
+            ParallelAiRuntime.abort();check(((String)summary.invoke(null)).contains("ai_changed_force_serial=1"),"queue reason lost");
+            // Force >16 distinct names to race on the same sample category without mutating production counters.
+            Class<?> count=Class.forName(hits.getName()+"$Count");var ctor=count.getDeclaredConstructor();ctor.setAccessible(true);
+            Object c=ctor.newInstance();var sample=count.getDeclaredMethod("sample",Object.class);sample.setAccessible(true);
+            var team=java.util.concurrent.Executors.newFixedThreadPool(6);
+            try{
+                var jobs=new ArrayList<java.util.concurrent.Callable<Void>>();
+                for(int i=0;i<64;i++){Class<?> type=java.lang.reflect.Array.newInstance(Object.class,new int[i+1]).getClass();
+                    jobs.add(()->{sample.invoke(c,type);sample.invoke(c,type);return null;});}
+                for(var f:team.invokeAll(jobs))f.get();
+            }finally{team.shutdownNow();}
+            check(((Set<?>)hidden(count,"samples").get(c)).size()==16,"unbounded or duplicate samples");
+            ParallelAiRuntime.onCombatEnd();
+        }
+        System.out.println("PASS P0c end hooks, pool join, owner caches, no-live + nested abort/finish, mode="+ParallelAiRuntime.MEASURE+" same 41 FAST lanes");
     }
     private static Thread owner;
     private static int ownerFlagWarms;
@@ -292,9 +374,10 @@ public final class RuntimeFixtureTests {
     private static void certificate(Object engine)throws Exception{
         var report=TurboRuntime.class.getDeclaredMethod("report",String.class,TurboRuntime.State.class,String.class,String.class,long.class);
         report.setAccessible(true);
-        var ids=new ArrayList<>(Wave4Ai.patches().stream().map(io.combatturbo.agent.CombatPatch::id).toList());
-        ids.addAll(List.of("collision-grid","fleet-manager-deployed-index","repo-getlist-cache"));
-        check(ids.size()==16,"fixture cert prereq count");
+        var ids=new ArrayList<>(Wave4Ai.patches().stream().filter(p->p.id().startsWith("wave4-ai-")
+            &&!p.id().equals("wave4-ai-deferred-system-ai")).map(io.combatturbo.agent.CombatPatch::id).toList());
+        ids.addAll(List.of("collision-grid","fleet-manager-deployed-index","repo-getlist-cache","listener-range-fastpath"));
+        check(ids.size()==17,"fixture cert prereq count");
         for(String id:ids)report.invoke(null,id,TurboRuntime.State.APPLIED,"fixture","fixture",0L);
         check(Wave4Ai.certified(engine),"positive prerequisite fixture rejected");
         for(String id:ids){

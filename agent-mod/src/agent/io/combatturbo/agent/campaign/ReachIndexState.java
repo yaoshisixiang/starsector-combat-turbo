@@ -71,12 +71,13 @@ public final class ReachIndexState {
         }
     };
     private record Fields(Field markets,Field locations,Field byId,Field byLocation,Field exposed,Field bucketExposed,Field snapshot,Field dirty,Field epoch){}
+    private static final String P="io$ct$reach", EXP=P+"Exposed", BUCKET=P+"BucketExposed", STATE=P+"State", EPOCH=P+"Epoch";
     private static final ClassValue<Optional<Fields>> REACH_FIELDS=new ClassValue<>(){
         @Override protected Optional<Fields> computeValue(Class<?> type){
             if(!type.getName().equals(REACH))return Optional.empty();
             try{return Optional.of(new Fields(field(type,"markets"),field(type,"locationsWithMarkets"),field(type,"idToMarket"),
-                field(type,"locationToMarket"),field(type,ReachCachePatch.EXP),field(type,ReachCachePatch.BUCKET),field(type,ReachCachePatch.STATE),
-                field(type,"locationCacheNeedsUpdate"),field(type,ReachCachePatch.EPOCH)));}
+                field(type,"locationToMarket"),field(type,EXP),field(type,BUCKET),field(type,STATE),
+                field(type,"locationCacheNeedsUpdate"),field(type,EPOCH)));}
             catch(ReflectiveOperationException|RuntimeException|LinkageError e){return Optional.empty();}
         }
     };

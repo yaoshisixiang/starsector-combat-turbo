@@ -3,7 +3,7 @@
   "name": "多核无损性能优化",
   "author": "yaoshi",
   "utility": "true",
-  "version": "0.9.5",
+  "version": "1.0.0",
   "description": "原版无损性能优化 Mod，同时优化战斗与大地图流畅度，支持 6 核原版战斗 AI 并行计算。不改任何游戏数值、不削减 AI 思考频率、100% 保留军官性格、不修改其他 Mod，支持存档中途随时加入与安全移除。解压后双击目录内的 install.bat 一键启用，卸载前双击 uninstall.bat 一键还原。",
   "gameVersion": "0.98.5a-RC10",
   "jars": ["jars/combat-turbo-mod.jar"],

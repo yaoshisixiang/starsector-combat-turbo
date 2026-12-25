@@ -143,14 +143,39 @@ public final class ParallelAiLoopPatch implements CombatPatch {
     }
 
     @Override public MatchPlan inspect(ClassNode n){
-        try{var s=scan(n);return MatchPlan.hit(s.method.name,s.method.desc);}
+        try{for(String name:END_METHODS)endMethod(n,name,false);var s=scan(n);return MatchPlan.hit(s.method.name,s.method.desc);}
         catch(RuntimeException e){return MatchPlan.miss("AI loop scope: "+e.getMessage());}
     }
 
 
     private static final String RUN="io/combatturbo/agent/ai/ParallelAiRuntime", QUEUE="(Ljava/lang/Object;Ljava/lang/Object;F)Z", VOID="()V";
     private static MethodInsnNode call(String n,String d){return new MethodInsnNode(INVOKESTATIC,RUN,n,d,false);}
-    public void apply(ClassNode node,MatchPlan plan){standalone(scan(node),plan);}
+    private static final List<String> END_METHODS=List.of("doEndOfCombatProcessing","destroyInstance");
+    private static MethodNode endMethod(ClassNode n,String name,boolean patched){
+        var ms=n.methods.stream().filter(m->m.name.equals(name)&&m.desc.equals(VOID)).toList();
+        need(ms.size()==1,"missing or ambiguous "+name);
+        MethodNode m=ms.get(0);
+        need(((m.access&ACC_STATIC)!=0)==name.equals("destroyInstance"),"end method shape");
+        int exits=0,calls=0;
+        for(var i:m.instructions){
+            if(method(i,INVOKESTATIC,RUN,"onCombatEnd",VOID))calls++;
+            if(i.getOpcode()!=RETURN)continue;
+            exits++;
+            if(patched){
+                // No branch target, handler or exception boundary can bypass the hook.
+                need(method(i.getPrevious(),INVOKESTATIC,RUN,"onCombatEnd",VOID),"unguarded "+name+" return");
+            }
+        }
+        need(exits>0&&calls==(patched?exits:0),"teardown return/hook count "+name);
+        return m;
+    }
+    public void apply(ClassNode node,MatchPlan plan){
+        standalone(scan(node),plan);
+        for(String name:END_METHODS){
+            var m=endMethod(node,name,false);
+            for(var i:m.instructions.toArray())if(i.getOpcode()==RETURN)m.instructions.insertBefore(i,call("onCombatEnd",VOID));
+        }
+    }
     private static void guard(MethodNode m,AbstractInsnNode push,AbstractInsnNode advance,int entity,int ai,int factor){
         var guard=new InsnList();var done=new LabelNode();
         guard.add(new VarInsnNode(ALOAD,entity));guard.add(new VarInsnNode(ALOAD,ai));
@@ -181,6 +206,7 @@ public final class ParallelAiLoopPatch implements CombatPatch {
     }
     @Override public boolean postVerify(ClassNode node){
         if(!ENGINE.equals(node.name))return false;
+        try{for(String name:END_METHODS)endMethod(node,name,true);}catch(RuntimeException ex){return false;}
         for(var m:node.methods)if(m.name.equals("advanceInner")){
             var a=ops(m);
             if(a.stream().noneMatch(i->method(i,INVOKESTATIC,RUN,"queue",QUEUE)))continue;

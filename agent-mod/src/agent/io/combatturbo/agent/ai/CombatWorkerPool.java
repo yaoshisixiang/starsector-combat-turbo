@@ -33,6 +33,7 @@ public final class CombatWorkerPool implements AutoCloseable {
     }
     private void worker() {
         WORKER.set(Boolean.TRUE);
+        try {
         int last=0;
         for(;;){
             synchronized(lock){
@@ -41,6 +42,11 @@ public final class CombatWorkerPool implements AutoCloseable {
             }
             help();
             synchronized(lock){if(--outstanding==0)lock.notifyAll();}
+        }
+        } finally {
+            io.combatturbo.agent.FastGridState.releaseThreadCaches();
+            SharedStateRuntime.releaseThreadCaches();
+            WORKER.remove();TASK.remove();
         }
     }
     private void help(){

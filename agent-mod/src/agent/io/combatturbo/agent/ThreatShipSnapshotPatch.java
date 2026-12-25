@@ -89,7 +89,12 @@ public final class ThreatShipSnapshotPatch implements CombatPatch {
             need(query>g,"query after getObjects");
             last=m.instructions.indexOf(a.get(query));
         }
-        need(m.tryCatchBlocks.isEmpty(),"owner prefix must not be handler-covered");
+        if(!m.tryCatchBlocks.isEmpty()){
+            need(kind==Scan.D_STATIC,"owner prefix handlers");
+            AiFleetStrengthSetPatch.scoped(m);
+            var h=m.tryCatchBlocks.get(0);
+            need(m.instructions.indexOf(h.start)>last&&m.instructions.indexOf(h.handler)>last,"owner prefix must not be handler-covered");
+        }
         for(int k=0;k<a.size();k++){
             AbstractInsnNode i=a.get(k);
             int op=i.getOpcode(),pc=m.instructions.indexOf(i);
@@ -180,7 +185,7 @@ public final class ThreatShipSnapshotPatch implements CombatPatch {
         need(staticScan.size()==1,"unique D static prefix scan");
         var stat=staticScan.get(0);
         hasFlags(stat,ACC_PUBLIC|ACC_STATIC);
-        need(stat.tryCatchBlocks.isEmpty(),"D static prefix scan handlers");
+        // ownerSlot certifies the optional fleet-strength cleanup strictly after the prefix.
         verifyPrefix(stat,n,patched,Scan.D_STATIC);
     }
     private static void verifyOo(ClassNode n,boolean patched){

@@ -8,7 +8,7 @@ import java.time.Instant;
 import java.util.logging.Level;
 /** The system-loader bridge has no ASM dependency; counters perform no file I/O. */
 public final class TurboRuntime {
-    public enum State { WAITING, APPLIED, DISABLED, SKIPPED_STRUCTURAL, FAILED_VERIFY }
+    public enum State { WAITING, APPLIED, DISABLED, SKIPPED_STRUCTURAL, SKIPPED_DRIFT, FOREIGN_OWNER, FAILED_VERIFY }
     public record Entry(State state,String reason,String target,long durationNanos){}
     private static final ConcurrentMap<String,Entry> status=new ConcurrentHashMap<>();
     private static final LongAdder samples=new LongAdder(), nanos=new LongAdder();
@@ -17,11 +17,20 @@ public final class TurboRuntime {
     private static boolean handlerInstalled;
     private static Path file;
     private static Level level=Level.INFO;
+    public static final String DIAG_MOD_CONFLICTS_PROP="io.combatturbo.diag.modConflicts";
+    public static final String DIAG_COEXIST_PROP="io.combatturbo.diag.coexist";
+    private static final int MAX_MOD_CONFLICTS=16;
+    private static final int MAX_COEXIST=32;
+    private static final LinkedHashSet<String> modConflicts=new LinkedHashSet<>();
+    private static final LinkedHashSet<String> coexistEntries=new LinkedHashSet<>();
+    // 17 ids; wave4-ai-guard-ship-target is the id carrying the transformed Ship.getAIFlags
+    // entry, so its APPLIED state cannot be replaced by wave4-ai-guard-ai-flags alone.
     public static final List<String> WAVE4_REQUIRED_IDS=List.of(
         "wave4-ai-guard-profiler","wave4-ai-guard-oo0o","wave4-ai-guard-attack-flag","wave4-ai-guard-bounds",
         "wave4-ai-guard-mutable-stat","wave4-ai-guard-stat-bonus","collision-grid","fleet-manager-deployed-index",
         "repo-getlist-cache","wave4-ai-guard-ai-flags","wave4-ai-guard-ship-target","wave4-ai-guard-custom-data",
-        "wave4-ai-guard-timeout-map","wave4-ai-guard-dynamic-stats","wave4-ai-guard-behavior-commit","wave4-ai-parallel-loop");
+        "wave4-ai-guard-timeout-map","wave4-ai-guard-dynamic-stats","wave4-ai-guard-behavior-commit","wave4-ai-parallel-loop",
+        "listener-range-fastpath");
     private TurboRuntime(){}
     static synchronized void configure(Path f,String l,boolean telemetry){
         file=f;timing=telemetry;
@@ -52,6 +61,9 @@ public final class TurboRuntime {
                             +" aiPaused="+System.getProperty("io.combatturbo.ai.paused","false")
                             +" aiTrippedCount="+System.getProperty("io.combatturbo.ai.trippedCount","0")
                             +" aiLastTrip="+System.getProperty("io.combatturbo.ai.lastTrip","")
+                            +" modConflicts="+System.getProperty(DIAG_MOD_CONFLICTS_PROP,"")
+                            +" coexist="+System.getProperty(DIAG_COEXIST_PROP,"")
+                            +" errorHulls="+System.getProperty("io.combatturbo.diag.errorHulls","")
                             +" snapshot="+snapshot();
                         log(Level.INFO,diag);
                         return;
@@ -80,7 +92,7 @@ public final class TurboRuntime {
     }
     public static synchronized String patchSummary(){
         return "Patch summary: applied="+count(State.APPLIED)+" disabled="+count(State.DISABLED)
-            +" skipped_structural="+count(State.SKIPPED_STRUCTURAL)+" failed_verify="+count(State.FAILED_VERIFY)
+            +" skipped_structural="+(count(State.SKIPPED_STRUCTURAL)+count(State.SKIPPED_DRIFT)+count(State.FOREIGN_OWNER))+" failed_verify="+count(State.FAILED_VERIFY)
             +" required_ok="+wave4RequiredOk()+"/"+WAVE4_REQUIRED_IDS.size();
     }
     private static final Map<String,Map<String,Entry>> outcomes=new TreeMap<>();
@@ -88,6 +100,47 @@ public final class TurboRuntime {
     static synchronized void resetForTests(){
         status.clear();outcomes.clear();
         for(String key:List.of("counts","snapshot","patchSummary"))System.clearProperty("io.combatturbo."+key);
+        resetDiagForTests();
+    }
+    public static synchronized void resetDiagForTests(){
+        modConflicts.clear();
+        coexistEntries.clear();
+        System.clearProperty(DIAG_MOD_CONFLICTS_PROP);
+        System.clearProperty(DIAG_COEXIST_PROP);
+    }
+    static String sanitizeDiagField(String raw,int maxLen){
+        if(raw==null||raw.isEmpty())return "";
+        StringBuilder sb=new StringBuilder(Math.min(raw.length(),maxLen));
+        boolean prevSpace=false;
+        for(int i=0;i<raw.length()&&sb.length()<maxLen;i++){
+            char c=raw.charAt(i);
+            if(c=='|')c='/';
+            else if(c==';')c=',';
+            else if(c=='\r'||c=='\n'||c=='\t')c=' ';
+            if(c==' '){
+                if(prevSpace||sb.length()==0)continue;
+                prevSpace=true;
+            }else prevSpace=false;
+            sb.append(c);
+        }
+        int len=sb.length();
+        while(len>0&&sb.charAt(len-1)==' ')len--;
+        sb.setLength(len);
+        return sb.toString();
+    }
+    public static synchronized void recordModConflict(String scope,String modOrJarName,String patchIdOrTarget,String reason){
+        if(modConflicts.size()>=MAX_MOD_CONFLICTS)return;
+        String entry=sanitizeDiagField(scope,32)+"|"+sanitizeDiagField(modOrJarName,96)+"|"+sanitizeDiagField(patchIdOrTarget,128)+"|"+sanitizeDiagField(reason,160);
+        if(modConflicts.add(entry)){
+            System.setProperty(DIAG_MOD_CONFLICTS_PROP,String.join(";",modConflicts));
+        }
+    }
+    public static synchronized void recordCoexist(String patchId,State state){
+        if(patchId==null||patchId.isBlank()||state==null||coexistEntries.size()>=MAX_COEXIST)return;
+        String entry=sanitizeDiagField(patchId,96)+":"+state.name();
+        if(coexistEntries.add(entry)){
+            System.setProperty(DIAG_COEXIST_PROP,String.join(";",coexistEntries));
+        }
     }
     static synchronized void report(String id, State state,String why,String target,long duration){
         Entry e=new Entry(state,why,target,duration);
@@ -95,8 +148,11 @@ public final class TurboRuntime {
         else{
             var byTarget=outcomes.computeIfAbsent(id,k->new TreeMap<>());byTarget.put(target,e);
             var worst=byTarget.values().stream().filter(x->x.state()==State.FAILED_VERIFY).findFirst()
-                .orElseGet(()->byTarget.values().stream().filter(x->x.state()==State.SKIPPED_STRUCTURAL).findFirst().orElse(e));
+                .orElseGet(()->byTarget.values().stream().filter(x->(x.state()==State.SKIPPED_STRUCTURAL||x.state()==State.SKIPPED_DRIFT||x.state()==State.FOREIGN_OWNER)).findFirst().orElse(e));
             status.put(id,worst);
+        }
+        if(state==State.SKIPPED_STRUCTURAL||state==State.SKIPPED_DRIFT){
+            recordCoexist(id,state);
         }
         int a=0,d=0,w=0,sk=0,fa=0;
         for(Entry cur:status.values()){
@@ -104,17 +160,17 @@ public final class TurboRuntime {
                 case APPLIED -> a++;
                 case DISABLED -> d++;
                 case WAITING -> w++;
-                case SKIPPED_STRUCTURAL -> sk++;
+                case SKIPPED_STRUCTURAL,SKIPPED_DRIFT,FOREIGN_OWNER -> sk++;
                 case FAILED_VERIFY -> fa++;
             }
         }
         System.setProperty("io.combatturbo.counts","applied="+a+",disabled="+d+",waiting="+w+",skipped="+sk+",failed="+fa);
         System.setProperty("io.combatturbo.snapshot",snapshot());
         System.setProperty("io.combatturbo.patchSummary",patchSummary());
-        log(state==State.SKIPPED_STRUCTURAL||state==State.FAILED_VERIFY?Level.WARNING:Level.INFO,id+" "+e);
+        log(state==State.SKIPPED_STRUCTURAL||state==State.SKIPPED_DRIFT||state==State.FOREIGN_OWNER||state==State.FAILED_VERIFY?Level.WARNING:Level.INFO,id+" "+e);
     }
     public static synchronized void log(Level severity,String msg){
-        boolean machine=msg.startsWith("Patch summary:")||msg.startsWith("Wave 4 Dual-Lane scheduler:")||msg.startsWith("CflhNameVerifierProbe:");
+        boolean machine=msg.startsWith("RENDER_V2_DIAG ")||msg.startsWith("Patch summary:")||msg.startsWith("Wave 4 Dual-Lane scheduler:")||msg.startsWith("CflhNameVerifierProbe:");
         if(!machine&&severity.intValue()<level.intValue())return;
         // Startup summary is a single machine-readable line expected to start at column 0.
         String line=msg.startsWith("Startup summary:")?msg:Instant.now()+" [combat-turbo] "+(machine?"":severity+" ")+msg;
@@ -122,7 +178,7 @@ public final class TurboRuntime {
         catch(Exception ignored){} System.err.println(line);
     }
     /** Writes a probe line regardless of log.level; file if configured/writable, otherwise stderr. */
-    static synchronized void logAlways(String msg){
+    public static synchronized void logAlways(String msg){
         String line=Instant.now()+" [combat-turbo] INFO "+msg;
         try{if(file!=null){Path p=file.getParent();if(p!=null)Files.createDirectories(p);Files.writeString(file,line+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);return;}}
         catch(Exception ignored){} System.err.println(line);

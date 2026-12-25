@@ -6,11 +6,18 @@ class Config {
     // Public configuration IDs (properties: patch.<id>, VM overrides: -Dcombatturbo.patch.<id>).
     static final String TESSELATOR_BOUNDS="tesselator-bounds-cache", DAMAGE_COLOR="damage-color-cache",
         ENTITIES_NO_BOXING="entities-a-no-boxing", TASK_READONLY="task-manager-readonly-view";
-    private static final Set<String> CAMPAIGN = Set.of("mod-profiler", "campaign-reach-economy-cache", "campaign-market-fastpath", "campaign-fleet-broadphase");
-    static final Set<String> WAVE5_RENDER=Set.of("render-sprite-batch", "render-engine-flame-batch");
-    static final Set<String> WAVE5_CAMPAIGN=Set.of("campaign-entity-scripts-empty-guard", "campaign-pattern-cache", "campaign-memory-empty-guard");
+    private static final Set<String> CAMPAIGN = Set.of("mod-profiler", "campaign-market-fastpath");
+    static final Set<String> WAVE5_CAMPAIGN=Set.of("campaign-entity-scripts-empty-guard", "campaign-memory-empty-guard");
     static final Set<String> RETIRED_EXPERIMENTAL=Set.of("render-sprite-batch", "render-engine-flame-batch", "campaign-pattern-cache", "campaign-reach-economy-cache", "campaign-fleet-broadphase");
     private static final Set<String> RETIRED_EXPERIMENTAL_WARNED=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    // Old panel saves contain these 15 individual combat keys, but no fleet-set key.
+    private static final String FLEET_KEY="patch.ai-fleet-strength-sets";
+    private static final Set<String> OLD_COMBAT_KEYS=Set.of(
+        "patch.collision-grid.enabled","patch.listener-range-fastpath.enabled","patch.ship-advance-empty-modules-guard.enabled",
+        "patch.repo-getlist-cache.enabled","patch.fow-reveal-zero-alloc","patch.fow-engine-cache",
+        "patch.ship-advance-commands-fastpath","patch.ai-incoming-threat-nocopy","patch.ai-threat-eval-fastloop",
+        "patch.fleet-manager-deployed-index","patch.attack-ai-fastpath","patch.tesselator-bounds-cache",
+        "patch.damage-color-cache","patch.entities-a-no-boxing","patch.task-manager-readonly-view");
     private final Properties p;
     Config(Properties p){this.p=new Properties();this.p.putAll(p);}
     static void warn(String message){TurboRuntime.log(java.util.logging.Level.WARNING,message);}
@@ -28,7 +35,19 @@ class Config {
             Path normalized=userOverrideFile.toAbsolutePath().normalize();
             System.setProperty("io.combatturbo.userConfigPath",normalized.toString());
             if(Files.isRegularFile(normalized)){
-                boolean ok=readFileInto(p,normalized,false);
+                Properties u=new Properties();
+                boolean ok=readFileInto(u,normalized,false);
+                if(ok){
+                    if(!u.containsKey(FLEET_KEY+".enabled")){
+                        if(u.containsKey(FLEET_KEY))p.remove(FLEET_KEY+".enabled");
+                        else if(!Collections.disjoint(u.keySet(),OLD_COMBAT_KEYS)){
+                            String inherited=u.getProperty("patch.collision-grid.enabled",
+                                u.getProperty("patch.fow-reveal-zero-alloc",u.getProperty("patch.tesselator-bounds-cache","true")));
+                            p.remove(FLEET_KEY+".enabled");p.setProperty(FLEET_KEY,inherited);
+                        }
+                    }
+                    p.putAll(u);
+                }
                 System.setProperty("io.combatturbo.userConfigLoaded",Boolean.toString(ok));
             }else{
                 System.setProperty("io.combatturbo.userConfigLoaded","false");
@@ -110,6 +129,12 @@ class Config {
         return requested(patch.id(),patch.defaultEnabled());
     }
     private boolean requested(String id,boolean defaultOn){
+        String opt=switch(id){
+            case "ai-escort-single-read","ai-escort-single-read-sequence" -> "escortSnapshot";
+            case "ai-threat-memo" -> "threatCache"; case "ai-fast-flag-slots" -> "fastFlags";
+            case "ai-fast-dynamic-stats","ai-fast-dynamic-dp" -> "fastDynamicStats";
+            case "ai-fast-weapon-tag" -> "fastWeaponTag";default -> null;};
+        if(opt!=null&&!Boolean.parseBoolean(System.getProperty("combatturbo.ai."+opt,"true")))return false;
         boolean enabled=requestedCore(id,defaultOn);
         if(RETIRED_EXPERIMENTAL.contains(id)&&!Boolean.getBoolean("combatturbo.dev.allowRetiredExperimental")){
             if(enabled&&RETIRED_EXPERIMENTAL_WARNED.add(id)){
@@ -119,7 +144,7 @@ class Config {
         }
         return enabled;
     }
-    private boolean requestedCore(String id,boolean defaultOn){
+    boolean requestedCore(String id,boolean defaultOn){
         String k="patch."+id;
         String sys=System.getProperty("combatturbo."+k);
         if(sys==null)sys=System.getProperty("combatturbo."+k+".enabled");
@@ -132,7 +157,6 @@ class Config {
         if(guard && requested("wave4-ai-parallel-loop",false))return true;
         String group=ai?"wave4-ai":
             id.startsWith("fighter-ai-")?"fighter-ai":
-            WAVE5_RENDER.contains(id)?"wave5-render":
             WAVE5_CAMPAIGN.contains(id)?"wave5-campaign":
             CAMPAIGN.contains(id)?"wave4-campaign":null;
         if(group!=null){
@@ -150,5 +174,8 @@ class Config {
         String s=System.getProperty(key);
         return s==null?null:parse(key,s);
     }
-    boolean enabled(CombatPatch patch){return bool("enabled",true)&&bool("verify.bytecode",true)&&patchEnabled(patch)&&(!(patch instanceof MethodTimingProbe)||bool("telemetry.enabled",false));}
+    boolean enabled(CombatPatch patch){
+        if(patch.id().equals("wave4-ai-guard-ship-target"))
+            io.combatturbo.agent.ai.SharedStatePatches.bindSpriteRequest(patch,requested("render-v2-sprite",false));
+        return bool("enabled",true)&&bool("verify.bytecode",true)&&patchEnabled(patch)&&(!(patch instanceof MethodTimingProbe)||bool("telemetry.enabled",false));}
 }

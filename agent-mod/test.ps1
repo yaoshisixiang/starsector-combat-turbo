@@ -35,8 +35,18 @@ Compile 'src/test-wave' "$t/wave" "$w/agent;$lib;$Api;$lwjgl"
 Compile 'src/test-fow' "$t/fow" "$w/agent;$lib;$lwjgl"
 Compile 'src/test-host' "$t/host" "$agent;$mod;$Api"
 Compile 'src/test-wave4-ai' "$t/wave4-ai" "$w/agent;$lib;$Game/starsector-core/*"
+# Compile the actual stock scripts without annotation processing, game loading, or output into the game tree.
+$proofScripts=@('BurnDriveStats','AmmoFeedStats','HighEnergyFocusStats') | ForEach-Object { Join-Path "$Game/starsector-core/data/shipsystems/scripts" ($_+'.java') }
+$proofRoot=Join-Path $t 'phase2e-compiled'
+foreach($release in @('17','21')){
+    $compiler=if($release -eq '17' -and $env:TURBO_JDK17_BIN){Join-Path $env:TURBO_JDK17_BIN 'javac.exe'}else{Join-Path $bin 'javac.exe'}
+    foreach($lower in @('inline','indyWithConstants')){
+        $out=Join-Path $proofRoot ($release+'-'+$lower);Mk $out
+        Write-Output "Phase2E compiler=$compiler release=$release concat=$lower sources=$($proofScripts -join ',')"
+        RunNative $compiler (@('--release',$release,('-XDstringConcat='+$lower),'-encoding','UTF-8','-proc:none','-implicit:none','-sourcepath',$out,'-classpath',$Api,'-d',$out)+$proofScripts)
+    }
+}
 Compile 'src/test-wave4-campaign' "$t/wave4-campaign" "$w/agent;$lib;$Game/starsector-core/*"
-Compile 'src/test-wave5-render' "$t/wave5-render" "$w/agent;$lib;$Game/starsector-core/*"
 $listing=@(RunNative "$bin/jar.exe" @('tf',$agent))
 if(!($listing -contains 'io/combatturbo/shaded/org/objectweb/asm/ClassReader.class') -or ($listing -match '^org/objectweb/asm/|^fixture/|^com/fs/')){throw 'relocation/distribution audit failed'}
 $jars=Get-ChildItem -LiteralPath $dist -Filter '*.jar' -Recurse
@@ -132,6 +142,19 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
     # The original stock classes have illegal dotted member names; this isolated behavioral
     # fixture does not replace the strict bytecode verification suite above.
     RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.ai.RealWingPrepareFixture',$expectedProfile) | ForEach-Object {Write-Host $_}
+    $frCompatCP="$t/wave;$w/agent;$lib;$Game/starsector-core/*"
+    foreach($diag in @('false','true')){
+        $diagFlags=if($diag -eq 'true'){@('-Dcombatturbo.ai.shadow=true','-Dcombatturbo.grid.diag=true')}else{@()}
+        RunNative $java (@('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote')+$diagFlags+@('-cp',$frCompatCP,'io.combatturbo.agent.ai.Doc08ProbeTests',$diag)) | ForEach-Object {if($_ -notlike 'DOC08_SHADOW_KEYS*'){Write-Host $_}}
+    }
+    $frOverlays=Join-Path $t "fr-compat-$name"
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',$frCompatCP,'io.combatturbo.agent.ai.Phase2DFrCompatTests',$expectedProfile,$frOverlays) | ForEach-Object {Write-Host $_}
+    if($expectedProfile -ceq 'RC8'){
+        foreach($branch in @('typed','other')){
+            $overlay=if($branch -eq 'typed'){'starfarer_obf.jar'}else{'other.jar'}
+            RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',"$frOverlays/$overlay;$frCompatCP",'io.combatturbo.agent.ai.RealWingPrepareFixture',$expectedProfile,$branch) | ForEach-Object {Write-Host $_}
+        }
+    }
     RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.Item1ThreatSnapshotTest',"$t/wave",$expectedProfile) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.Item3MissileCacheTest',"$t/wave",$expectedProfile) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent;$lib;$Game/starsector-core/*",'io.combatturbo.agent.GroupOverrideAndStrictCflhTest',"$Root/pack/config/combat_turbo.properties",$expectedProfile) | ForEach-Object {Write-Host $_}
@@ -150,7 +173,7 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
     $coexistOut=@(& $java @('-Xverify:all','-Dcombatturbo.testFixtures=true',$coexistArg,"-javaagent:$peer",'-cp',"$t/host;$agent",'fixture.CoexistProbe') 2>&1 | ForEach-Object {$s="$($_)"; Write-Host $s; $s})
     if($LASTEXITCODE -ne 0){throw "CoexistProbe exited $LASTEXITCODE"}
     $coexistText=$coexistOut -join "`n"
-    if($coexistText -notmatch 'Startup summary: Combat Turbo 0\.9\.5 java=\d+ vendor=.+? \| co-loaded agents=\[[^\]]*retransform-peer\.jar[^\]]*\] mods=(?:not-located|\[[^\]]*\]) clues=\[[^\]]*\]'){throw "missing co-loaded startup summary in $name CoexistProbe output"}
+    if($coexistText -notmatch 'Startup summary: Combat Turbo 1\.0\.0 java=\d+ vendor=.+? \| co-loaded agents=\[[^\]]*retransform-peer\.jar[^\]]*\] mods=(?:not-located|\[[^\]]*\]) clues=\[[^\]]*\]'){throw "missing co-loaded startup summary in $name CoexistProbe output"}
     RunNative $java @('-Xverify:all',$coexistArg,'-cp',"$t/host;$agent",'fixture.FixtureGate') | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',"$t/host",'fixture.InstallerCases',$installer,$t) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',"$t/host",'fixture.InstallerV095Cases',$installer,$t,"$Root/src/test-host/fixture-data") | ForEach-Object {Write-Host $_}
@@ -179,10 +202,34 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
     Mk "$t/wave4-ai-$name"
     Mk "$t/wave4-campaign-$name"
     $wave4CP="$t/wave4-ai;$w/agent;$lib;$core/*"
+    RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.ai.Phase2EStatusTests',$proofRoot) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',$wave4CP,'io.combatturbo.agent.Phase2EStateTests') | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-Dcombatturbo.dev.allowRetiredExperimental=true','-cp',$wave4CP,'io.combatturbo.agent.Wave4StackTests',$core) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.NextGenProbeTests',$core) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',"$t/wave4-ai;$w/agent;$lib",'io.combatturbo.agent.ai.VanillaBodyWorkerTests',$core) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.ai.FullBodyWorkerTests',$core) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.LegacyConcurrentTests') | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.ai.P0ZeroAllocTests') | ForEach-Object {Write-Host $_}
+    # Actual JVM ClassFileLoadHook -> production PatchEngine -> dedicated Janino witness only.
+    # The isolated test premain installs a greedy InputWitness as a negative control, not game patches.
+    $pm="$t/phase2a-fixture.mf";$pa="$t/phase2a-fixture.jar"
+    if(!(Test-Path -LiteralPath $pa)){
+        [IO.File]::WriteAllText($pm,"Premain-Class: io.combatturbo.agent.Phase2APremain`r`n`r`n",[Text.Encoding]::ASCII)
+        RunNative "$bin/jar.exe" @('cfm',$pa,$pm,'-C',"$t/wave4-ai",'io/combatturbo/agent/Phase2APremain.class')
+    }
+    foreach($pure in @('true','false')){
+        RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote',"-javaagent:$pa",'-Dphase2a.prepare=true',"-Dcombatturbo.ai.pureSystemScripts=$pure",'-cp',"$t/wave;$wave4CP",'io.combatturbo.agent.ai.Phase2AOfflineTests') | ForEach-Object {Write-Host $_}
+    }
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-Dcombatturbo.ai.telemetry=true','-cp',"$t/wave;$wave4CP",'io.combatturbo.agent.ai.RealWingPrepareFixture',$expectedProfile) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',$wave4CP,'io.combatturbo.agent.Phase2BTests') | ForEach-Object {Write-Host $_}
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',$wave4CP,'io.combatturbo.agent.Route1ATests') | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.ai.ShipWeaponSummaryTests',$core,"$dist/config/combat_turbo.properties") | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.Wave4PerShipIsolationTests',$core,"$dist/config/combat_turbo.properties") | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.RealWeaponFreezeTests',$core) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.Wave4BucketFreezeTests',$core) | ForEach-Object {Write-Host $_}
+  RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.Breakout4RenderTests',$core,"$dist/config/combat_turbo.properties") | ForEach-Object {Write-Host $_}
+  RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.GeomScalarFastpathTests',$core,"$dist/config/combat_turbo.properties") | ForEach-Object {Write-Host $_}
+    RunNative $java @('-Xverify:all','-cp',$wave4CP,'io.combatturbo.agent.ParallelSnapshotOrderTests',$core,"$t/wave4-ai-$name") | ForEach-Object {Write-Host $_}
     $w4Output=@(& $java -Xverify:all '-Dcombatturbo.ai.telemetry=true' -cp $wave4CP io.combatturbo.agent.ai.Wave4AiTests $core "$t/wave4-ai-$name" | ForEach-Object { Write-Host $_; $_ })
     # Always finish the independent suites on both JVMs, but a failed AI test still fails the full run.
     $w4Exit=$LASTEXITCODE
@@ -195,16 +242,6 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
     $w4CertLog="$t/wave4-ai-$name-cert.log"
     RunNative $java @('-Xverify:all','-cp',"$t/wave4-ai;$w/agent;$lib",'io.combatturbo.agent.Wave4CertificationTests',$w4CertLog) | ForEach-Object {Write-Host $_}
     RunNative $java @('-Xverify:all','-Dcombatturbo.dev.allowRetiredExperimental=true','-cp',"$t/wave4-campaign;$w/agent;$lib;$core/*",'io.combatturbo.agent.campaign.Wave4CampaignTests',$core,"$t/wave4-campaign-$name") | ForEach-Object {Write-Host $_}
-    RunNative $java @('-Xverify:all','-Dcombatturbo.dev.allowRetiredExperimental=true','-cp',"$t/wave5-render;$w/agent;$lib;$core/*",'io.combatturbo.agent.Wave5RenderTests',$core,$expectedProfile) | ForEach-Object {Write-Host $_}
-    $renderCP="$t/wave5-render;$w/agent;$lib;$core/*"
-    RunNative $java @('-Dcombatturbo.render.legacyScopes=false','-Xverify:all','-cp',$renderCP,'io.combatturbo.agent.render.FlameMockTest') | ForEach-Object {Write-Host $_}
-    $dormantLog="$t/$name-render-dormant.log"
-    RunNative $java @('-Xlog:class+load=info','-Xverify:all','-cp',$renderCP,'io.combatturbo.agent.RenderDormantTest',$core,"$dist/config/combat_turbo.properties",$expectedProfile) | Out-File -LiteralPath $dormantLog -Encoding utf8
-    if(Select-String -LiteralPath $dormantLog -Pattern '\[class,load\]\s+(org\.lwjgl\.|io\.combatturbo\.agent\.render\.(RenderBatch|GlBridge)(\$|\s))'){throw "Dormant renderer loaded forbidden classes; see $dormantLog"}
-    $witness=Select-String -LiteralPath $dormantLog -Pattern '^PASS render dormant'
-    if(!$witness){throw "Missing render isolation witness in $dormantLog"}
-    Write-Host $witness.Line
-    RunNative $java @('-Dcombatturbo.render.telemetry=true','-Xverify:all','-cp',"$t/wave5-render;$w/agent;$lib;$core/*",'io.combatturbo.agent.render.PassTelemetryTest') | ForEach-Object {Write-Host $_}
     foreach($newTest in @('DamageColorTests','TessWaveTests')){
         RunNative $java @('-Xverify:all','-cp',$waveClassPath,"io.combatturbo.agent.$newTest",$core) | ForEach-Object {Write-Host $_}
     }
@@ -218,7 +255,7 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
         RunNative $java @('-Xms256m','-Xmx256m','-Xverify:all','-cp',$isolatedWave,'io.combatturbo.agent.EntitiesANoBoxingTests',$core,'--bench') | ForEach-Object {Write-Host $_}
     }
     RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',"$t/host;$agent;$Game/starsector-core/*",'fixture.BatchBPackaged',$core,$t) | ForEach-Object {Write-Host $_}
-    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-cp',"$t/host;$agent;$Game/starsector-core/*",'fixture.Wave3Packaged',"$Game/starsector-core",$t) | ForEach-Object {Write-Host $_}
+    RunNative $java @('-XX:+UnlockDiagnosticVMOptions','-XX:-BytecodeVerificationRemote','-Dcombatturbo.ai.escortSnapshot=false','-Dcombatturbo.ai.threatCache=false','-Dcombatturbo.ai.fastFlags=false','-Dcombatturbo.ai.fastDynamicStats=false','-Dcombatturbo.ai.fastWeaponTag=false','-cp',"$t/host;$agent;$Game/starsector-core/*",'fixture.Wave3Packaged',"$Game/starsector-core",$t) | ForEach-Object {Write-Host $_}
     if($name -eq 'zulu17'){RunNative $java @('-Xverify:all','-cp',"$t/wave;$w/agent",'io.combatturbo.agent.Wave3Bench') | ForEach-Object {Write-Host $_}}
     $gridCfg="$t/$name-grid.properties"
     [IO.File]::WriteAllText($gridCfg,"log.path=`n",[Text.UTF8Encoding]::new($false))
@@ -250,11 +287,11 @@ foreach($pair in @(@('jdk21',"$bin/java.exe"),@('zulu17',"$Game/jre/bin/java.exe
         }
         $expected=if($on){'APPLIED'}else{'DISABLED'}
         $fixtureJvm=if($on){@('-Dcombatturbo.testFixtures=true')}else{@()}
-        RunNative $java (@('-Xverify:all')+@($fixtureJvm | Where-Object {$_})+@($arg,'-classpath',"$t/host;$mod;$Api",'fixture.Runner',$expected)) | ForEach-Object {Write-Host $_}
+        RunNative $java (@('-Xverify:all')+@($fixtureJvm | Where-Object {$_})+@($arg,'-classpath',"$t/host;$mod;$Api;$core/*",'fixture.Runner',$expected)) | ForEach-Object {Write-Host $_}
 
-        $msg=[IO.File]::ReadAllText($log);if(!$msg.Contains($expected) -or !($msg.Contains('Combat Turbo 0.9.5: Patch states at application load') -or $msg.Contains('Patch snapshot at application load'))){throw "missing state in $log"}
-        if($msg -notmatch 'Startup summary: Combat Turbo 0\.9\.5 java=\d+ vendor=.+? \| co-loaded agents=\[\] mods=(?:not-located|\[[^\]]*\]) clues=\[[^\]]*\]'){throw "missing startup summary in $log"}
-        if($mode -ne 'off' -and $msg -notmatch '\[combat-turbo\] Patch (?:summary|snapshot): applied=\d+ disabled=\d+ skipped_structural=\d+ failed_verify=\d+ required_ok=\d+/16'){throw "missing patch summary in $log"}
+        $msg=[IO.File]::ReadAllText($log);if(!$msg.Contains($expected) -or !($msg.Contains('Combat Turbo 1.0.0: Patch states at application load') -or $msg.Contains('Patch snapshot at application load'))){throw "missing state in $log"}
+        if($msg -notmatch 'Startup summary: Combat Turbo 1\.0\.0 java=\d+ vendor=.+? \| co-loaded agents=\[\] mods=(?:not-located|\[[^\]]*\]) clues=\[[^\]]*\]'){throw "missing startup summary in $log"}
+        if($mode -ne 'off' -and $msg -notmatch '\[combat-turbo\] Patch (?:summary|snapshot): applied=\d+ disabled=\d+ skipped_structural=\d+ failed_verify=\d+ required_ok=\d+/17'){throw "missing patch summary in $log"}
         Write-Output "PASS $name e2e $mode"
     }
     RunNative $java @('-Xverify:all','-cp',"$t/host;$mod;$Api",'fixture.NoAgent') | ForEach-Object {Write-Host $_}

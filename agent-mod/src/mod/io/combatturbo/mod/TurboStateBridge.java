@@ -3,7 +3,12 @@ package io.combatturbo.mod;
 import com.fs.starfarer.api.Global;
 import java.io.IOException;
 import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.logging.Logger;
 
 /**
@@ -15,6 +20,9 @@ import java.util.logging.Logger;
 final class TurboStateBridge {
     static final String USER_CONFIG_COMMON_NAME = "combat_turbo_user.properties";
     static final String USER_CONFIG_DISPLAY_PATH = "saves/common/combat_turbo_user.properties.data";
+    static final String KEY_SUPPRESSED_HULLS = "ct.ui.suppressedHulls";
+    static final String KEY_ALLOW_SINGLE_CORE_SUPPRESS = "ct.ui.allowSingleCoreSuppress";
+    static final String KEY_ACK_DIAG_HASH = "ct.ui.ackDiagHash";
     private static final String LOGGER_NAME = "starsector_combat_turbo";
 
     // The first four patches use ".enabled" in pack/config/combat_turbo.properties.
@@ -29,6 +37,7 @@ final class TurboStateBridge {
         "patch.fow-engine-cache",
         "patch.ship-advance-commands-fastpath",
         "patch.ai-incoming-threat-nocopy",
+        "patch.ai-fleet-strength-sets",
         "patch.ai-threat-eval-fastloop",
         "patch.fleet-manager-deployed-index",
         "patch.attack-ai-fastpath",
@@ -125,6 +134,7 @@ final class TurboStateBridge {
         }
     }
 
+    /** Exactly 5 fields — asserted by ModUiPrefsTest.checkUserPrefsShape(). */
     static final class UserPrefs {
         final boolean masterEnabled;
         final boolean aiParallelEnabled;
@@ -148,6 +158,53 @@ final class TurboStateBridge {
 
         static UserPrefs defaults() {
             return new UserPrefs(true, true, true, true, false);
+        }
+    }
+
+    /** Mod-wide underlying engine/agent bytecode conflict (cannot be isolated per ship). */
+    static final class ModConflict {
+        final String scope;
+        final String modOrJar;
+        final String target;
+        final String reason;
+
+        ModConflict(String scope, String modOrJar, String target, String reason) {
+            this.scope = scope;
+            this.modOrJar = modOrJar;
+            this.target = target;
+            this.reason = reason;
+        }
+    }
+
+    /** Runtime combat exception isolated per-ship by Track 2 (Wave4IsolationRuntime). */
+    static final class ErrorHull {
+        final String hullId;
+        final String exceptionName;
+        final String message;
+
+        ErrorHull(String hullId, String exceptionName, String message) {
+            this.hullId = hullId;
+            this.exceptionName = exceptionName;
+            this.message = message;
+        }
+    }
+
+    /** Separate UI diagnostic/suppression prefs stored alongside UserPrefs in common storage. */
+    static final class DiagPrefs {
+        final Set<String> suppressedHulls;
+        final boolean allowSingleCoreSuppress;
+        final String ackDiagHash;
+
+        DiagPrefs(Set<String> suppressedHulls, boolean allowSingleCoreSuppress, String ackDiagHash) {
+            this.suppressedHulls = suppressedHulls == null
+                ? new LinkedHashSet<>()
+                : new LinkedHashSet<>(suppressedHulls);
+            this.allowSingleCoreSuppress = allowSingleCoreSuppress;
+            this.ackDiagHash = ackDiagHash == null ? "" : ackDiagHash.trim();
+        }
+
+        static DiagPrefs defaults() {
+            return new DiagPrefs(new LinkedHashSet<>(), false, "");
         }
     }
 
@@ -182,37 +239,160 @@ final class TurboStateBridge {
         );
     }
 
-    static UserPrefs loadUserPrefs() {
+    static List<ModConflict> readModConflicts() {
+        String raw = readStr("io.combatturbo.diag.modConflicts", "");
+        return parseModConflicts(raw);
+    }
+
+    static List<ModConflict> parseModConflicts(String raw) {
+        if (raw == null || raw.isBlank()) return Collections.emptyList();
+        List<ModConflict> out = new ArrayList<>();
+        for (String entry : raw.split(";")) {
+            String s = entry.trim();
+            if (s.isEmpty()) continue;
+            String[] parts = s.split("\\|", 4);
+            String scope = parts.length > 0 ? parts[0].trim() : "global";
+            String mod = parts.length > 1 ? parts[1].trim() : "unknown";
+            String target = parts.length > 2 ? parts[2].trim() : "";
+            String reason = parts.length > 3 ? parts[3].trim() : "";
+            out.add(new ModConflict(scope, mod, target, reason));
+        }
+        return out;
+    }
+
+    static List<ErrorHull> readErrorHulls() {
+        String raw = readStr("io.combatturbo.diag.errorHulls", "");
+        return parseErrorHulls(raw);
+    }
+
+    static List<ErrorHull> parseErrorHulls(String raw) {
+        if (raw == null || raw.isBlank()) return Collections.emptyList();
+        List<ErrorHull> out = new ArrayList<>();
+        for (String line : raw.split("\\r?\\n")) {
+            String s = line.trim();
+            if (s.isEmpty()) continue;
+            String[] parts = s.split("\\|", 3);
+            String hullId = parts.length > 0 ? parts[0].trim() : "";
+            if (hullId.isEmpty()) continue;
+            String ex = parts.length > 1 ? parts[1].trim() : "Exception";
+            String msg = parts.length > 2 ? parts[2].trim() : "";
+            out.add(new ErrorHull(hullId, ex, msg));
+        }
+        return out;
+    }
+
+    static String computeDiagFingerprint(
+        Status st,
+        List<ModConflict> conflicts,
+        List<ErrorHull> runtimeErrors,
+        List<String> brokenHullIds
+    ) {
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("a=").append(st.active)
+          .append("|r=").append(st.inactiveReason == null ? "" : st.inactiveReason)
+          .append("|f=").append(st.failed)
+          .append("|c=");
+        if (conflicts != null) {
+            for (ModConflict c : conflicts) {
+                sb.append(c.scope).append(':').append(c.modOrJar).append(':').append(c.target).append(':').append(c.reason).append(';');
+            }
+        }
+        sb.append("|e=");
+        if (runtimeErrors != null) {
+            List<String> ids = new ArrayList<>(runtimeErrors.size());
+            for (ErrorHull e : runtimeErrors) ids.add(e.hullId + ":" + e.exceptionName);
+            Collections.sort(ids);
+            for (String s : ids) sb.append(s).append(',');
+        }
+        sb.append("|b=");
+        if (brokenHullIds != null) {
+            List<String> sorted = new ArrayList<>(brokenHullIds);
+            Collections.sort(sorted);
+            for (String s : sorted) sb.append(s).append(',');
+        }
+        return Integer.toHexString(sb.toString().hashCode());
+    }
+
+    static boolean hasAlertableIssue(
+        Status st,
+        List<ModConflict> conflicts,
+        List<ErrorHull> runtimeErrors,
+        int brokenHullCount
+    ) {
+        if (!st.active) return true;
+        if (st.failed > 0) return true;
+        if (conflicts != null && !conflicts.isEmpty()) return true;
+        if (runtimeErrors != null && !runtimeErrors.isEmpty()) return true;
+        return brokenHullCount > 0;
+    }
+
+    private static Properties readRawCommonProps() {
+        Properties p = new Properties();
         try {
             if (!Global.getSettings().fileExistsInCommon(USER_CONFIG_COMMON_NAME)) {
-                return UserPrefs.defaults();
+                return p;
             }
             String text = Global.getSettings().readTextFileFromCommon(USER_CONFIG_COMMON_NAME);
             if (text == null || text.isBlank()) {
-                return UserPrefs.defaults();
+                return p;
             }
-            Properties p = new Properties();
             p.load(new StringReader(text));
-            boolean master = getBool(p, "enabled", true);
-            boolean ai = getBool(p, "patch.wave4-ai-parallel-loop", true);
-            boolean combat = getBool(p, "patch.collision-grid.enabled", true)
-                || getBool(p, "patch.fow-reveal-zero-alloc", true)
-                || getBool(p, "patch.tesselator-bounds-cache", true);
-            boolean campaign = getBool(p, "patch.campaign-market-fastpath", true)
-                || getBool(p, "patch.campaign-entity-scripts-empty-guard", true)
-                || getBool(p, "patch.campaign-memory-empty-guard", true);
-            boolean diag = getBool(p, MOD_PROFILER_KEY, false);
-            return new UserPrefs(master, ai, combat, campaign, diag);
         } catch (IOException | RuntimeException | LinkageError e) {
             try {
                 Global.getLogger(TurboStateBridge.class).warn("Failed to read user prefs from common: " + e);
             } catch (RuntimeException | LinkageError ignored) {}
+        }
+        return p;
+    }
+
+    static UserPrefs loadUserPrefs() {
+        Properties p = readRawCommonProps();
+        if (p.isEmpty()) {
             return UserPrefs.defaults();
         }
+        boolean master = getBool(p, "enabled", true);
+        boolean ai = getBool(p, "patch.wave4-ai-parallel-loop", true);
+        boolean combat = true;
+        // Match Config's presence-based priority; explicit .enabled beats the bare key.
+        for (String key : new String[]{"patch.ai-fleet-strength-sets.enabled","patch.ai-fleet-strength-sets",
+                "patch.collision-grid.enabled","patch.fow-reveal-zero-alloc","patch.tesselator-bounds-cache"}) {
+            if (p.containsKey(key)) { combat = getBool(p,key,true); break; }
+        }
+        boolean campaign = getBool(p, "patch.campaign-market-fastpath", true)
+            || getBool(p, "patch.campaign-entity-scripts-empty-guard", true)
+            || getBool(p, "patch.campaign-memory-empty-guard", true);
+        boolean diag = getBool(p, MOD_PROFILER_KEY, false);
+        return new UserPrefs(master, ai, combat, campaign, diag);
+    }
+
+    static DiagPrefs loadDiagPrefs() {
+        Properties p = readRawCommonProps();
+        if (p.isEmpty()) return DiagPrefs.defaults();
+        Set<String> suppressed = new LinkedHashSet<>();
+        String rawHulls = p.getProperty(KEY_SUPPRESSED_HULLS, "");
+        if (rawHulls != null && !rawHulls.isBlank()) {
+            for (String h : rawHulls.split(",")) {
+                String trimmed = h.trim();
+                if (!trimmed.isEmpty()) suppressed.add(trimmed);
+            }
+        }
+        boolean allowSingle = getBool(p, KEY_ALLOW_SINGLE_CORE_SUPPRESS, false);
+        String ackHash = p.getProperty(KEY_ACK_DIAG_HASH, "").trim();
+        return new DiagPrefs(suppressed, allowSingle, ackHash);
     }
 
     static boolean saveUserPrefs(UserPrefs prefs) {
-        StringBuilder sb = new StringBuilder(1024);
+        DiagPrefs existingDiag = loadDiagPrefs();
+        return writeCombinedPrefs(prefs, existingDiag);
+    }
+
+    static boolean saveDiagPrefs(DiagPrefs diagPrefs) {
+        UserPrefs existingUser = loadUserPrefs();
+        return writeCombinedPrefs(existingUser, diagPrefs);
+    }
+
+    private static boolean writeCombinedPrefs(UserPrefs prefs, DiagPrefs diagPrefs) {
+        StringBuilder sb = new StringBuilder(1280);
         sb.append("# Starsector Combat Turbo user overrides (written by in-game hotkey panel)\n");
         sb.append("# Delete this file or click Reset in-game to restore built-in defaults.\n");
         sb.append("# Changes take effect after restarting Starsector.\n");
@@ -223,7 +403,7 @@ final class TurboStateBridge {
             sb.append(key).append('=').append(prefs.aiParallelEnabled).append('\n');
         }
         sb.append('\n');
-        sb.append("# Core combat optimizations (15 default-on patches)\n");
+        sb.append("# Core combat optimizations (16 default-on patches)\n");
         for (String key : COMBAT_CORE_LEGACY_KEYS) {
             sb.append(key).append('=').append(prefs.combatCoreEnabled).append('\n');
         }
@@ -238,6 +418,25 @@ final class TurboStateBridge {
         sb.append('\n');
         sb.append("# Mod profiler (0.98a-RC8 only; skipped on 0.98.5a-RC10; default off)\n");
         sb.append(MOD_PROFILER_KEY).append('=').append(prefs.diagnosticsEnabled).append('\n');
+        if (diagPrefs != null) {
+            boolean hasAnyDiag = !diagPrefs.suppressedHulls.isEmpty()
+                || diagPrefs.allowSingleCoreSuppress
+                || !diagPrefs.ackDiagHash.isEmpty();
+            if (hasAnyDiag) {
+                sb.append('\n');
+                sb.append("# In-memory ship spawn suppression & diagnostic ack (zero 3P mod file edits)\n");
+                if (!diagPrefs.suppressedHulls.isEmpty()) {
+                    sb.append(KEY_SUPPRESSED_HULLS).append('=')
+                      .append(String.join(",", diagPrefs.suppressedHulls)).append('\n');
+                }
+                if (diagPrefs.allowSingleCoreSuppress) {
+                    sb.append(KEY_ALLOW_SINGLE_CORE_SUPPRESS).append("=true\n");
+                }
+                if (!diagPrefs.ackDiagHash.isEmpty()) {
+                    sb.append(KEY_ACK_DIAG_HASH).append('=').append(diagPrefs.ackDiagHash).append('\n');
+                }
+            }
+        }
         try {
             Global.getSettings().writeTextFileToCommon(USER_CONFIG_COMMON_NAME, sb.toString());
             return true;

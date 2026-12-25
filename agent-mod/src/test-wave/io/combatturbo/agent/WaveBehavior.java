@@ -35,6 +35,7 @@ public final class WaveBehavior {
         }return bytes(n);
     }
     static Object proxy(Class<?> t,InvocationHandler h){return Proxy.newProxyInstance(SYS,new Class<?>[]{t},h);}
+    static final Object WEAPON=proxy(WeaponAPI.class,(p,m,a)->{throw new AssertionError("unexpected weapon call: "+m);});
     record Res(int bits,int calls,int alloc,int gets,Throwable failure){}
     static Res listener(Method fn,Class<?> it,String scenario)throws Throwable{
         List<Object> live=new ArrayList<>();int[] counts={0,0};
@@ -49,12 +50,12 @@ public final class WaveBehavior {
             default -> throw new AssertionError(m);});
         float[] values=switch(scenario){case "one","mismatched"->new float[]{2f};case "negative"->new float[]{-3,2};case "zero"->new float[]{0,-0f,1};case "nan"->new float[]{1,Float.intBitsToFloat(0x7fc00021),2};case "mutate","throw"->new float[]{1,-2,3};default->new float[0];};
         for(float f:values)live.add(proxy(it,(p,m,a)->{
-            ok(m.getName().equals(fn.getName())&&a[0]==ship&&a[1]==null,"callback args");counts[0]++;
+            ok(m.getName().equals(fn.getName())&&a[0]==ship&&a[1]==WEAPON,"callback args");counts[0]++;
             if(scenario.equals("mutate")&&counts[0]==1){((ShipAPI)ship).removeListener(live.get(1));((ShipAPI)ship).addListener(p);}
             if(scenario.equals("throw")&&counts[0]==2)throw marker;
             return f;}));
         allocations=0;float out=0;Throwable ex=null;
-        try{out=(float)fn.invoke(null,scenario.equals("ship-null")?null:ship,null);}
+        try{out=(float)fn.invoke(null,scenario.equals("ship-null")?null:ship,WEAPON);}
         catch(InvocationTargetException e){if(e.getCause()!=marker)throw e.getCause();ex=marker;}
         return new Res(Float.floatToRawIntBits(out),counts[0],allocations,counts[1],ex);
     }
@@ -64,10 +65,20 @@ public final class WaveBehavior {
         ClassWriter w=new ClassWriter(ClassWriter.COMPUTE_MAXS);
         w.visit(V17,ACC_PUBLIC|ACC_SUPER,ship,null,"java/lang/Object",new String[]{api});
         w.visitField(ACC_PUBLIC,"manager",manager,null,null).visitEnd();
+        w.visitField(ACC_PUBLIC,"hasType","Ljava/lang/Class;",null,null).visitEnd();
+        w.visitField(ACC_PUBLIC,"getType","Ljava/lang/Class;",null,null).visitEnd();
+        w.visitField(ACC_PUBLIC,"present","Z",null,null).visitEnd();
+        w.visitField(ACC_PUBLIC,"list","Ljava/util/List;",null,null).visitEnd();
+        w.visitField(ACC_PUBLIC,"gets","I",null,null).visitEnd();
         var c=w.visitMethod(ACC_PUBLIC,"<init>","()V",null,null);c.visitCode();c.visitVarInsn(ALOAD,0);c.visitMethodInsn(INVOKESPECIAL,"java/lang/Object","<init>","()V",false);c.visitInsn(RETURN);c.visitMaxs(0,0);c.visitEnd();
         c=w.visitMethod(ACC_PUBLIC,"getListenerManager","()"+manager,null,null);c.visitCode();c.visitVarInsn(ALOAD,0);c.visitFieldInsn(GETFIELD,ship,"manager",manager);c.visitInsn(ARETURN);c.visitMaxs(0,0);c.visitEnd();
-        c=w.visitMethod(ACC_PUBLIC,"hasListenerOfClass","(Ljava/lang/Class;)Z",null,null);c.visitCode();c.visitInsn(ICONST_0);c.visitInsn(IRETURN);c.visitMaxs(0,0);c.visitEnd();
-        // No getListeners implementation: any attempted invocation fails the test.
+        c=w.visitMethod(ACC_PUBLIC,"hasListenerOfClass","(Ljava/lang/Class;)Z",null,null);c.visitCode();
+        c.visitVarInsn(ALOAD,0);c.visitVarInsn(ALOAD,1);c.visitFieldInsn(PUTFIELD,ship,"hasType","Ljava/lang/Class;");
+        c.visitVarInsn(ALOAD,0);c.visitFieldInsn(GETFIELD,ship,"present","Z");c.visitInsn(IRETURN);c.visitMaxs(0,0);c.visitEnd();
+        c=w.visitMethod(ACC_PUBLIC,"getListeners","(Ljava/lang/Class;)Ljava/util/List;",null,null);c.visitCode();
+        c.visitVarInsn(ALOAD,0);c.visitVarInsn(ALOAD,1);c.visitFieldInsn(PUTFIELD,ship,"getType","Ljava/lang/Class;");
+        c.visitVarInsn(ALOAD,0);c.visitInsn(DUP);c.visitFieldInsn(GETFIELD,ship,"gets","I");c.visitInsn(ICONST_1);c.visitInsn(IADD);c.visitFieldInsn(PUTFIELD,ship,"gets","I");
+        c.visitVarInsn(ALOAD,0);c.visitFieldInsn(GETFIELD,ship,"list","Ljava/util/List;");c.visitInsn(ARETURN);c.visitMaxs(0,0);c.visitEnd();
         w.visitEnd();return w.toByteArray();
     }
     static void listeners(Pair pair)throws Throwable{
@@ -91,11 +102,66 @@ public final class WaveBehavior {
         ship.getClass().getField("manager").set(ship,proxy(CombatListenerManagerAPI.class,(p,m,args)->{throw new AssertionError();}));
         allocations=0;
         for(String stem:List.of("WeaponRange","WeaponBaseRange"))for(String kind:List.of("Percent","Mult","Flat")){
-            float result=(float)exact.get(target).getMethod("get"+stem+kind+"Mod",ShipAPI.class,WeaponAPI.class).invoke(null,ship,null);
+            float result=(float)exact.get(target).getMethod("get"+stem+kind+"Mod",ShipAPI.class,WeaponAPI.class).invoke(null,ship,WEAPON);
             ok(result==(kind.equals("Mult")?1f:0f)&&allocations==0,"vanilla empty fast exit");
         }
-        System.out.println("PASS exact-Ship typed fixture: all six empty paths retain zero snapshots and zero getListeners calls");
-        System.out.println("PASS P1 real bytecode: 6 x 10 custom ShipAPI callback scenarios; raw float bits; live add/remove snapshot; exception identity; mismatched hasListener/getListeners preserves callback");
+        var raw=new Isolated(Map.of(shipName,exactShip(),target,counted(pair.original(),"java/util/ArrayList",false)));
+        var original=raw.get(shipName).getConstructor().newInstance();
+        Object manager=ship.getClass().getField("manager").get(ship);original.getClass().getField("manager").set(original,manager);
+        ok(ship.getClass().getField("gets").getInt(ship)==0,"absent listeners must not fetch list");
+        for(String stem:List.of("WeaponRange","WeaponBaseRange"))for(String kind:List.of("Percent","Mult","Flat")){
+            String name="get"+stem+kind+"Mod";Class<?> it=stem.equals("WeaponRange")?WeaponRangeModifier.class:WeaponBaseRangeModifier.class;
+            boolean mult=kind.equals("Mult");
+            // The manager guard is version/method dependent: take its presence from the unpatched carrier.
+            var vanilla=BytecodeChecks.read(pair.original()).methods.stream().filter(m->m.name.equals(name)).findFirst().orElseThrow();
+            boolean managerGuard=Arrays.stream(vanilla.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode c&&c.name.equals("getListenerManager"));
+            for(String scenario:List.of("empty","negative","positiveZero","negativeZero","nan","throw","mutate","mutate1","size2","foreign-loader","manager-null","mismatched")){
+                int[] result=new int[2];var marker=new IllegalStateException("exact listener");
+                boolean mismatch=scenario.equals("mismatched"),foreign=scenario.equals("foreign-loader");
+                boolean noManager=scenario.equals("manager-null"),stop=noManager&&managerGuard;
+                int n=switch(scenario){case "empty"->0;case "mutate"->3;case "size2"->2;default->1;};
+                for(int j=0;j<2;j++){
+                    var loader=j==0?raw:exact;Object self=foreign?(j==0?ship:original):(j==0?original:ship);var cl=self.getClass();
+                    cl.getField("manager").set(self,noManager?null:manager);cl.getField("hasType").set(self,null);cl.getField("getType").set(self,null);
+                    cl.getField("present").setBoolean(self,!mismatch&&!foreign);cl.getField("gets").setInt(self,0);
+                    List<Object> list=new ArrayList<>();cl.getField("list").set(self,list);int[] calls={0};
+                    float value=switch(scenario){case "positiveZero"->0f;case "negativeZero"->-0f;case "nan"->Float.intBitsToFloat(0x7fc00123);
+                        case "mismatched","foreign-loader"->2f;default->-3f;};
+                    for(int i=0;i<n;i++){
+                        final int ordinal=i;list.add(proxy(it,(p,m,args)->{
+                            ok(args[0]==self&&args[1]==WEAPON&&m.getName().equals(name)&&ordinal==calls[0]++,"exact callback args/order");
+                            if(scenario.equals("throw"))throw marker;
+                            if(scenario.equals("mutate")&&ordinal==0){list.clear();list.add(p);}
+                            if(scenario.equals("mutate1")){ok(list.remove(0)==p,"remove active listener");list.clear();
+                                list.add(proxy(it,(pp,mm,aa)->{throw new AssertionError("late listener invoked");}));}
+                            return value;
+                        }));
+                    }
+                    allocations=0;
+                    try{result[j]=Float.floatToRawIntBits((float)loader.get(target).getMethod(name,ShipAPI.class,WeaponAPI.class).invoke(null,self,WEAPON));
+                        ok(!scenario.equals("throw"),"missing callback exception");}
+                    catch(InvocationTargetException ex){ok(ex.getCause()==marker&&scenario.equals("throw"),"callback exception identity");}
+                    boolean fast=j==1&&!foreign&&!stop,skip=stop||(fast&&mismatch);
+                    int gets=skip?0:1;
+                    ok(cl.getField("gets").getInt(self)==gets&&cl.getField("getType").get(self)==(gets==1?it:null)&&
+                        cl.getField("hasType").get(self)==(fast?it:null),name+" lookup type/count: "+scenario);
+                    ok(allocations==(skip?0:!fast||n>1?1:0),name+" snapshot count: "+scenario);
+                    ok(calls[0]==(skip?0:n),"exact callback count "+scenario);
+                    if(!scenario.equals("throw")&&!scenario.equals("nan")){
+                        float expected=skip||n==0?(mult?1f:0f):switch(scenario){
+                            case "negativeZero"->mult?-0f:0f;case "positiveZero"->0f;
+                            case "mutate"->mult?-27f:-9f;case "size2"->mult?9f:-6f;
+                            case "mismatched","foreign-loader"->2f;default->-3f;};
+                        ok(result[j]==Float.floatToRawIntBits(expected),name+" absolute bits "+scenario+" arm "+j);
+                    }
+                }
+                // Inconsistent stock fixture intentionally diverges. NaN compares arms, not a guaranteed payload.
+                if(!mismatch&&!scenario.equals("throw"))ok(result[0]==result[1],name+" exact raw bits "+scenario);
+                if(scenario.equals("nan"))ok(Float.isNaN(Float.intBitsToFloat(result[0])),"NaN classification");
+            }
+        }
+        System.out.println("PASS exact Ship x6: absent/mismatch, 0/1/2/3 listener sizes, callback args and class identity, foreign loader/manager-null, signed-zero/NaN/negative/throw oracles");
+        System.out.println("PASS raw-fallback regression (proxy ShipAPI; fastpath guard rejects): 6 x 10 custom ShipAPI callback scenarios; raw float bits; live add/remove snapshot; exception identity; mismatched hasListener/getListeners exercises raw path only");
     }
     static byte[] template(Class<?> c,Map<String,String> remapping)throws Exception{
         try(var in=c.getResourceAsStream(c.getSimpleName()+".class")){var w=new ClassWriter(0);new ClassReader(in).accept(new ClassRemapper(w,new SimpleRemapper(remapping)),0);return w.toByteArray();}

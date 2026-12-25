@@ -22,7 +22,7 @@ public final class MarketSnapshot16Tests {
     static final class Fixture {
         final Stub instance; final MethodHandle tick;
         Fixture(byte[] bytes)throws Throwable{
-            var m=ReachCachePatch.method(read(bytes),"advance","(F)V");
+            var m=MemoryEmptyGuardPatch.method(read(bytes),"advance","(F)V");
             var code=m.instructions.toArray();int from=-1,cut=-1,resume=-1;
             for(int i=0;i<code.length;i++){
                 var n=code[i];
@@ -48,6 +48,7 @@ public final class MarketSnapshot16Tests {
         void run()throws Throwable{tick.invokeExact(.5f);}
     }
     static ClassNode read(byte[] b){var c=new ClassNode();new ClassReader(b).accept(c,ClassReader.SKIP_FRAMES|ClassReader.SKIP_DEBUG);return c;}
+    static byte[] emit(ClassNode c){var w=new ClassWriter(ClassWriter.COMPUTE_MAXS);c.accept(w);return w.toByteArray();}
     static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
     static byte[] transform(byte[] b)throws Exception{
         var e=CampaignPatchHarness.engine(List.of(new MarketFastpathPatch()),true);
@@ -84,7 +85,7 @@ public final class MarketSnapshot16Tests {
     }
     public static void run(Path core)throws Throwable{
         byte[] raw=MarketTests.bytes(core.resolve("starfarer_obf.jar"),M);byte[] patched=transform(raw);
-        var drift=read(raw);var m=ReachCachePatch.method(drift,"advance","(F)V");
+        var drift=read(raw);var m=MemoryEmptyGuardPatch.method(drift,"advance","(F)V");
         for(var x:m.instructions)if(x instanceof MethodInsnNode a&&a.name.equals("getPlugin")&&a.owner.equals(ECON+"MarketConditionAPI"))a.name="unknownPlugin";
         check(!new MarketFastpathPatch().inspect(drift).matched(),"callback drift declined");
         var stock=new Fixture(raw);var fix=new Fixture(patched);
@@ -100,14 +101,14 @@ public final class MarketSnapshot16Tests {
         }
         exceptional(stock);exceptional(fix);
         // CampaignBenchAgent.patchTimer places precisely these entry and exit hooks.
-        var timer=ReachTests.read(raw);var tm=ReachCachePatch.method(timer,"advance","(F)V");String hook="bench/campaign/CampaignHooks";
+        var timer=read(raw);var tm=MemoryEmptyGuardPatch.method(timer,"advance","(F)V");String hook="bench/campaign/CampaignHooks";
         tm.instructions.insert(new MethodInsnNode(INVOKESTATIC,hook,"onMarketEnter","()V",false));
         for(var n:tm.instructions.toArray())if(n.getOpcode()==RETURN)tm.instructions.insertBefore(n,new MethodInsnNode(INVOKESTATIC,hook,"onMarketExit","()V",false));
-        verifyTimer(ReachTests.emit(timer));
+        verifyTimer(emit(timer));
         System.out.println("PASS Market timing probes retained, drift/wrong callbacks declined, getter/subclass/null/reentrant/throwing callbacks preserved");
     }
     static void verifyTimer(byte[] instrumented)throws Exception{
-        var m=ReachCachePatch.method(read(transform(instrumented)),"advance","(F)V");String hook="bench/campaign/CampaignHooks";
+        var m=MemoryEmptyGuardPatch.method(read(transform(instrumented)),"advance","(F)V");String hook="bench/campaign/CampaignHooks";
         check(StructuralMatcher.calls(m,INVOKESTATIC,hook,"onMarketEnter","()V")==1&&StructuralMatcher.calls(m,INVOKESTATIC,hook,"onMarketExit","()V")==1,"timer lost");
     }
     // Optional historical A/B fixture: load the Task 15 staged production jar child-first,
@@ -125,7 +126,7 @@ public final class MarketSnapshot16Tests {
             var patch=l.loadClass(p+"campaign.MarketFastpathPatch").getConstructor().newInstance();
             var engine=(java.lang.instrument.ClassFileTransformer)ep.newInstance(conf,List.of(patch));
             var b=engine.transform(ClassLoader.getSystemClassLoader(),M,null,null,raw);
-            check(b!=null&&StructuralMatcher.calls(ReachCachePatch.method(read(b),"advance","(F)V"),INVOKESTATIC,MarketFastpathPatch.H,"iterator","(Ljava/util/List;)Ljava/util/Iterator;")==2,"not v080 iterator helper");
+            check(b!=null&&StructuralMatcher.calls(MemoryEmptyGuardPatch.method(read(b),"advance","(F)V"),INVOKESTATIC,MarketFastpathPatch.H,"iterator","(Ljava/util/List;)Ljava/util/Iterator;")==2,"not v080 iterator helper");
             return b;
         }
     }

@@ -370,6 +370,7 @@ public final class Item1ThreatSnapshotTest {
             ok(ThreatShipSnapshot.tryQuery(stock,center,0F,1,false)==null,"no current snapshot");
             eq(0,stockCalls.getInt(stock),"helper never calls stock getList on hit or miss");
             eq(0,otherCalls.getInt(other),"helper never calls foreign getList");
+            p0Candidates(stock);
             System.out.println("PASS Item1 tryQuery: exact WAVE1 hits including empty; every invalid gate returns null; zero repo calls");
         } finally {
             WaveContext.clear();
@@ -377,6 +378,94 @@ public final class Item1ThreatSnapshotTest {
         }
     }
 
+    private static volatile Object escaped;
+    public static final class NestedCenter {
+        final Object repo;final Center center;List<Object> inner;
+        NestedCenter(Object repo,Center center){this.repo=repo;this.center=center;}
+        public Loc getLocation(){inner=ThreatShipSnapshot.tryQuery(repo,center,0,1,false);return center.getLocation();}
+    }
+    private static void p0Candidates(Object stock)throws Exception{
+        int n=825;Object[] ships=new Object[n];int[] owners=new int[n];float[] x=new float[n],y=new float[n];
+        for(int i=0;i<n;i++){ships[i]=new Object();owners[i]=i%2;}
+        var snap=ThreatShipSnapshot.buildForTest(ships,owners,x,y);
+        setSnapshotRepo(snap,stock);ThreatShipSnapshot.installForTest(snap);
+        Center c=new Center(0,0);NestedCenter nested=new NestedCenter(stock,c);
+        var held=ThreatShipSnapshot.tryQuery(stock,nested,0,1,true);var it=held.iterator();
+        ok(it.next()==ships[0]&&nested.inner.size()==413,"reentrant center");
+        for(int i=0;i<64;i++)ThreatShipSnapshot.tryQuery(stock,new Center(i*2000F,0),0,1,true);
+        for(int i=1;i<n;i++)ok(it.next()==ships[i],"retained iterator across cache evictions");
+        ok(!it.hasNext()&&held.get(5)==ships[5],"exhaustion preserves list");
+        var empty1=ThreatShipSnapshot.tryQuery(stock,new Center(-60000,-60000),0,1,true);
+        var empty2=ThreatShipSnapshot.tryQuery(stock,new Center(-80000,80000),0,1,true);
+        ok(empty1.isEmpty()&&empty2.isEmpty(),"disjoint rectangles stay empty");
+        empty1.add(ships[0]);ok(empty2.isEmpty()&&empty1.get(0)==ships[0],"private COW even for empty results");
+        var liveView=ThreatShipSnapshot.tryQuery(stock,c,0,1,true);var liveIt=liveView.iterator();
+        ok(liveIt.next()==ships[0],"bit cursor first");liveView.set(1,ships[3]);
+        ok(liveIt.next()==ships[3],"iterator follows nonstructural COW set");liveIt.remove();
+        ok(liveIt.next()==ships[2],"post-remove iterator cursor");
+        var copy=ThreatShipSnapshot.tryQuery(stock,c,0,1,true);
+        var second=ThreatShipSnapshot.tryQuery(stock,c,0,1,true);
+        copy.set(0,null);var ci=copy.listIterator();ci.next();ci.remove();ci.add(null);
+        copy.subList(1,20).clear();copy.clear();copy.add(ships[4]);
+        ok(copy.size()==1&&second.get(0)==ships[0]&&second.size()==n&&held.size()==n,"mutable independent copies");
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(6);
+        try{
+            var work=new ArrayList<java.util.concurrent.Callable<Boolean>>();
+            for(int t=0;t<6;t++)work.add(()->{
+                WaveContext.enter(WaveContext.WAVE1);
+                try{for(int i=0;i<1200;i++){
+                    int k=i%2;var near=ThreatShipSnapshot.tryQuery(stock,c,0,k,false);
+                    if(near.get(0)!=ships[1-k]||near.size()!=(k==0?412:413))return false;
+                    if((i&63)==0)near.clear();
+                }return true;}finally{WaveContext.clear();}
+            });
+            for(var r:pool.invokeAll(work))ok(r.get(),"six worker independent results");
+        }finally{pool.shutdownNow();}
+        var bean=(com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
+        bean.setThreadAllocatedMemoryEnabled(true);
+        for(int i=0;i<4000;i++)escaped=ThreatShipSnapshot.tryQuery(stock,c,0,0,true);
+        int loops=12000;long before=bean.getCurrentThreadAllocatedBytes();
+        for(int i=0;i<loops;i++)escaped=ThreatShipSnapshot.tryQuery(stock,c,0,0,true);
+        double bytes=(bean.getCurrentThreadAllocatedBytes()-before)/(double)loops;
+        System.out.printf(java.util.Locale.ROOT,"METRIC P0 threat repeated 825-hit query %.2f B/op%n",bytes);
+        ok(bytes<256,"threat allocation guard");
+        Center[] centers=new Center[64];for(int i=0;i<64;i++)centers[i]=new Center(i%8*2000,i/8*2000);
+        for(int i=0;i<2000;i++)escaped=ThreatShipSnapshot.tryQuery(stock,centers[i&63],40000,0,false);
+        before=bean.getCurrentThreadAllocatedBytes();
+        for(int i=0;i<loops;i++){
+            var side=ThreatShipSnapshot.tryQuery(stock,centers[i&63],40000,0,false);
+            if(side.size()!=412||side.get(0)!=ships[1])throw new AssertionError("whole side row");
+            escaped=side;
+        }
+        bytes=(bean.getCurrentThreadAllocatedBytes()-before)/(double)loops;
+        System.out.printf(java.util.Locale.ROOT,"METRIC P0 threat rotating 64 rectangles, 412-hit owner row %.2f B/op%n",bytes);
+        ok(bytes<256,"rotating whole-side allocation guard");
+        // Even a query larger than the memoization limit must stay mutable and exact.
+        var large=new Object[4097];Arrays.fill(large,ships[0]);
+        snap=ThreatShipSnapshot.buildForTest(large,new int[4097],new float[4097],new float[4097]);
+        setSnapshotRepo(snap,stock);ThreatShipSnapshot.installForTest(snap);
+        var big=ThreatShipSnapshot.tryQuery(stock,c,0,0,true);ok(big instanceof ArrayList&&big.size()==4097,"large exact fallback");
+        big.clear();ok(ThreatShipSnapshot.tryQuery(stock,c,0,0,true).size()==4097,"large fallback independent");
+        // Random production memoized results vs the independent model, with
+        // repeats, owner hash collisions, unplaced/null and partial rectangles.
+        Random rnd=new Random(63961);
+        for(int i=0;i<n;i++){
+            owners[i]=i%3==0?0:i%3==1?4:8;
+            if(i%101==0)ships[i]=null;
+            x[i]=i%43==0?Float.NaN:(rnd.nextInt(20)-10)*2000F;
+            y[i]=(rnd.nextInt(20)-10)*2000F;
+        }
+        snap=ThreatShipSnapshot.buildForTest(ships,owners,x,y);setSnapshotRepo(snap,stock);ThreatShipSnapshot.installForTest(snap);
+        boolean[] unplaced=unplacedFlags(ships,owners,x,y);
+        for(int i=0;i<900;i++){
+            float cx=(rnd.nextInt(11)-5)*2000F,cy=(rnd.nextInt(11)-5)*2000F;
+            float radius=i%5==0?40000F:(i%4)*2000F;int owner=(i%4)*4;boolean all=(i&1)!=0;
+            var pos=new Center(cx,cy);var ref=model(ships,owners,x,y,unplaced,cx,cy,radius,owner,all);
+            for(int rep=0;rep<2;rep++)compareLists(ref,ThreatShipSnapshot.tryQuery(stock,pos,radius,owner,all),"P0 production row/model");
+        }
+        escaped=null;
+        System.out.println("PASS P0 threat: reentrant getter, interleaved/retained lists, mutations, evictions, six workers, oversized fallback, allocation budget");
+    }
     private static final String CALLER="Fix4Caller";
     private static final class CallerLoader extends ClassLoader {
         CallerLoader(ClassLoader parent){super(parent);}

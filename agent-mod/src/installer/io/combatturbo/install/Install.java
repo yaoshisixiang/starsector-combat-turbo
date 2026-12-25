@@ -254,14 +254,30 @@ public final class Install {
     }
 
     public static void main(String[] a)throws Exception{
-        if(a.length<1||a.length>2||!Set.of("--dry-run","--install","--uninstall","--status").contains(a[0]))
-            throw new IllegalArgumentException("Usage: --dry-run|--install|--uninstall|--status [GAME_ROOT]");
-        String mode=a[0];Path jar=Path.of(Install.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        Path argRoot=a.length==2?Path.of(a[1]):jar.getParent().getParent().getParent().getParent();
+        if(a.length<1||a.length>3)
+            throw new IllegalArgumentException("Usage: --dry-run|--install|--uninstall|--status|--tune|--untune [--dry-run] [GAME_ROOT]");
+        String mode=null;boolean dryFlag=false;String rootArg=null;
+        for(String tok:a){
+            if(tok.equals("--dry-run"))dryFlag=true;
+            else if(Set.of("--install","--uninstall","--status","--tune","--untune").contains(tok)){
+                if(mode!=null)throw new IllegalArgumentException("Usage: --dry-run|--install|--uninstall|--status|--tune|--untune [--dry-run] [GAME_ROOT]");
+                mode=tok;
+            }else if(rootArg==null&&!tok.startsWith("-"))rootArg=tok;
+            else throw new IllegalArgumentException("Usage: --dry-run|--install|--uninstall|--status|--tune|--untune [--dry-run] [GAME_ROOT]");
+        }
+        if(mode==null&&dryFlag)mode="--dry-run";
+        if(mode==null)throw new IllegalArgumentException("Usage: --dry-run|--install|--uninstall|--status|--tune|--untune [--dry-run] [GAME_ROOT]");
+        Path jar=Path.of(Install.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path argRoot=rootArg!=null?Path.of(rootArg):jar.getParent().getParent().getParent().getParent();
         String rawRoot=argRoot.toString();
         if(rawRoot.indexOf('\0')>=0||rawRoot.startsWith("\\\\")||rawRoot.startsWith("//"))throw new IllegalArgumentException("unsupported GAME_ROOT path: "+rawRoot);
         Path root=argRoot.toRealPath();
-        boolean install=mode.equals("--install"),uninstall=mode.equals("--uninstall"),dry=mode.equals("--dry-run"),status=mode.equals("--status");
+        boolean tune=mode.equals("--tune"),untune=mode.equals("--untune");
+        boolean install=mode.equals("--install")||tune,uninstall=mode.equals("--uninstall")||untune;
+        boolean dry=dryFlag||mode.equals("--dry-run"),status=mode.equals("--status");
+        if(tune&&dry)install=false;
+        if(untune&&dry)uninstall=true;
+        long tuneRamMb=tune?HardwareTuner.detectRamMb():0L;
         Path payloadPath=root.resolve(REL).toAbsolutePath().normalize();
         requireSafePath(root,payloadPath);
         boolean payload=Files.isRegularFile(payloadPath,NOFOLLOW_LINKS);
@@ -351,6 +367,12 @@ public final class Install {
             }else{
                 List<LaunchPlanner.Edit> edits=LaunchPlanner.installEdits(scan,flag,orig,key);
                 p.next=LaunchPlanner.apply(orig,edits);
+                if(tune&&scan.accepted&&scan.foreignTokens.isEmpty()){
+                    HardwareTuner.TuneOutcome to=HardwareTuner.tune(root,key,p.next,c.kind,own,flag,tuneRamMb);
+                    p.next=to.bytes;
+                    for(String w:to.warnings)System.out.println("WARNING "+w);
+                    if(to.tuned)System.out.println("  [TUNE] "+rel+": "+to.summary);
+                }
             }
             plans.add(p);
         }
@@ -424,7 +446,10 @@ public final class Install {
                 Files.createDirectories(preDir);
                 requireSafePath(root,preDir);
                 for(Change c:changes){
-                    String preSha=sha(c.orig),postSha=sha(c.next);Path pre=prePath(root,preSha);
+                    String curSha=sha(c.orig),postSha=sha(c.next);
+                    Rec existing=ledger.get(c.rel);
+                    String preSha=(tune&&existing!=null&&existing.postSha.equals(curSha))?existing.preSha:curSha;
+                    Path pre=prePath(root,preSha);
                     requireSafePath(root,pre);
                     if(Files.exists(pre,NOFOLLOW_LINKS)){
                         if(Files.isSymbolicLink(pre)||!Files.isRegularFile(pre,NOFOLLOW_LINKS)||!sha(Files.readAllBytes(pre)).equals(preSha))
